@@ -1,0 +1,63 @@
+# Gaussian splat generation: what is new and what we can adopt (2026-11-28, Bones)
+
+TJ asked for a fresh look: new repos with licence-friendly code, and the many recent posts about one photo becoming a full scene
+in seconds. Licences below were read from each repo's LICENSE file and model card, not from blogs. Two blogs were wrong: one called
+Lyra 2.0's weights Apache 2.0, but its model card says otherwise. Our rule: CODE we port must be MIT, Apache or BSD. A weights licence
+does not bind the library, but it does bind what spawnscene.com can serve.
+
+## One photo -> scene in seconds (the posts)
+
+| Model | What it does | Code | Weights | Fit |
+|---|---|---|---|---|
+| Apple SHARP (ml-sharp) | One photo -> scene 3DGS in one forward pass, < 1 s on a GPU. Most of the "single photo in seconds" posts, and apps like SplatGen (on-device, 5-8 s on an M2 Pro), are this model | Apple's own permissive licence (use, modify, redistribute) | Apple ML Research Model Licence: "exclusively for Research Purposes", which "does not include any commercial exploitation, product development" | The closest match to the posts, but the weights cannot be served on spawnscene.com. TJ's call |
+| TripoSplat (VAST, 2026) | One photo -> up to 262,144 Gaussians, exported as .ply / .splat. Object-centric (it removes the background with BiRefNet); its encoders are Flux2 VAE + DINOv3 ViT-H | MIT | MIT ("code and weight models are released under the MIT License") | Clean for OUR code and ITS weights; the DINOv3 and Flux2 VAE licences are not checked yet. Objects, not rooms |
+| FlashWorld (2025-26) | One image -> 3DGS world, distilled from a video-diffusion prior. 4 s on an H100, 7 s on an A100 | Apache 2.0 | not stated | 51 GB VRAM by default (24 GB / 9 GB with offloading). Not a browser model today |
+| Depth Anything 3 GS head | DA3 with an added head that predicts per-pixel Gaussians | Apache 2.0 | Only the GIANT and NESTED checkpoints have the head, and they are CC BY-NC 4.0. Base and Small (Apache) have none | Non-commercial weights |
+| NVIDIA Lyra 2.0 | One image -> camera-controlled walkthrough video (Wan2.1-14B) -> 3DGS | Apache 2.0 | NVIDIA internal R&D: "You may not use the Model ... in a production environment" | No |
+| Tencent HY-World 2.0 | Panorama -> trajectory -> stereo expansion -> WorldMirror 2.0 + 3DGS training | Tencent community licence | same; excludes the EU, UK and South Korea; separate licence over 1M monthly active users | No (territory) |
+| InfiniSplat v1-v3 (ZJU) | v1: one image (+ optional LiDAR) -> 3DGS; v3 (SplatAnything): any views, multi-camera rigs, 360 panoramas | "Project Registration License" (free after registering) | same | Not MIT/Apache, so we can't port its code. v3's 360 support is worth watching |
+| Niantic CompleteSplat | One image -> complete scene, including the hidden parts (latent diffusion) | no code linked | - | Paper only |
+
+**Conclusion for one photo:** no license-clean model makes a full SCENE from one photo yet. The fast one (SHARP) is research-only.
+What we ship (DAv3 depth -> splats, OcclusionFill, optional MI-GAN inpainting) stays the clean path. Two candidates:
+TripoSplat for single OBJECTS (MIT weights, but its two encoders' licences need checking first), and SHARP if TJ decides the
+research licence is acceptable for a demo (I would not serve it from spawnscene.com).
+
+## Many photos -> splats in one pass (instead of SfM + training)
+
+| Model | What | Code | Weights |
+|---|---|---|---|
+| AnySplat (SIGGRAPH Asia 2025) | Unposed images -> Gaussians + every camera's intrinsics and extrinsics, one forward pass; 1B parameters (VGGT-style transformer + Gaussian / depth / pose heads, voxelised) | MIT | MIT |
+
+This is the only feed-forward multi-view model I found with MIT code and MIT weights. It could give a preview within seconds of picking
+photos, before SfM and training finish, and the poses could seed SfM. It needs an ONNX export and ML support for its ops (an ML
+task, like the other ports). Its input is 448x448, so it gives a preview, not the final scene.
+
+## Training: faster and leaner (adoptable now)
+
+| Trainer | Licence | Reported (Mip-NeRF 360, RTX 4090) | What is new to us |
+|---|---|---|---|
+| FastGS (CVPR 2026 Highlight) | MIT (also asks to respect the 3DGS / Taming / Speedy-Splat licences) | 1.93 min, 27.56 dB, 0.40M splats (3DGS: 20.9 min, 27.53 dB, 2.63M) | Multi-view consistent densify + prune: a splat is split only if, across K=10 sampled views, many high-error pixels fall inside its footprint; it is pruned on the same count weighted by each view's loss |
+| PERF-GS (Electronic Arts, Nov 2026) | BSD-3-Clause | 3,000 steps: 27.40 dB in 15.9 s; Quality 27.90 dB in 22.7 s (its own protocol) | No CUDA: Slang on Vulkan / D3D12, the closest architecture to ours. Morton reorder + 128-splat cluster culling, backward checkpointed every 32 splats, wave-level gradient sums, BF16 Adam moments with stochastic rounding, structure-tensor anisotropic splits (SAD-GS), stereo seeding of up to 256K splats in thin regions, vignetting fit, 25% pixel sampling preset |
+| Faster-GS (CVPR 2026) | Apache 2.0 | "up to 5x faster" (paper tables not readable) | Mip-Splatting anti-aliasing, Gaussian truncation, PPISP photometric model, backward fused with the optimiser; the rest (random background, AbsGS, revised opacity, carving, MCMC) we already have |
+| ShorterSplatting (CVPR 2026) | NON-COMMERCIAL code | 99.6 s vs 3DGS 919.5 s, -0.27 dB | Ideas from the paper only (we don't read the code): scale reset x0.2 every 20 epochs + per-pixel blend-weight entropy loss, so each pixel's Gaussian list stays short |
+
+We already have several of these: AbsGS densify, revised opacity, random background, tight tile footprints (FastGS's "compact box"),
+subgroup backward, the floater census. The census already counts, per splat, what lies in front of each photo, so FastGS's per-splat
+high-error-pixel count over K views is a small extension of code we have.
+
+## What I am doing next
+
+1. **FastGS's multi-view densify + prune in our trainer** (MIT; ported from the paper and its code). A/B against today's defaults on
+   the parity-matrix scenes plus Bathroom: held-out PSNR / SSIM / LPIPS, splat count, time. The goal is FastGS's result of the same
+   quality with ~6x fewer splats, which also speeds up the viewer and VR.
+2. **PERF-GS's per-step costs** (BSD-3), in order of expected win for us: checkpointed backward, cluster culling, BF16 moments.
+   Each is A/B'd separately (exact or within noise, TrainerGate PASS).
+3. **AnySplat as a fast preview**: ask Tuvok (ML) about the cost of an ONNX export + ops; no SpawnScene work until it runs.
+
+Sources: github.com/apple-aiml-research/ml-sharp (LICENSE, LICENSE_MODEL), huggingface.co/apple/Sharp, github.com/VAST-AI-Research/TripoSplat,
+github.com/imlixinyang/FlashWorld, github.com/ByteDance-Seed/Depth-Anything-3 (README model zoo), github.com/nv-tlabs/lyra +
+huggingface.co/nvidia/Lyra-2.0, github.com/Tencent-Hunyuan/HY-World-2.0 (License.txt), github.com/zju3dv/InfiniSplat,
+nianticspatial.github.io/completesplat, github.com/Sage-PhysicalAI/AnySplat + huggingface.co/lhjiang/anysplat, github.com/fastgs/FastGS +
+arXiv 2511.04283, github.com/electronicarts/perf-gs, github.com/nerficg-project/faster-gaussian-splatting + arXiv 2602.09999,
+arXiv 2603.09277 (ShorterSplatting).

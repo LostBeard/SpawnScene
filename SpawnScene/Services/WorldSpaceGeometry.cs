@@ -371,7 +371,7 @@ public static class WorldSpaceGeometry
         int n = 0;
         foreach (var cam in cameras)
         {
-            var u = cam.Up;
+            var u = cam.GravityUp;   // a 360 view votes with its panorama's up (CameraParams.RigViewFromPano)
             if (!(u.LengthSquared() > 1e-12f)) continue;
             sum += Vector3.Normalize(u);
             n++;

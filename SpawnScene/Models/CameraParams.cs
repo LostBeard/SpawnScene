@@ -49,6 +49,30 @@ public class CameraParams
     public Vector3 Right => Vector3.Normalize(Vector3.Cross(Forward, Up));
 
     /// <summary>
+    /// For a view cut from a 360 frame: its fixed rotation inside the panorama (row-major view_from_pano, RigCompletion).
+    /// Gravity estimation uses the PANORAMA's up for such views (<see cref="GravityUp"/>): an up or down view's own up is
+    /// horizontal and would pull a Ring10 capture's agreement down to ~0.8. Pano-relative, so it stays valid under any
+    /// similarity transform of the scene. Null for ordinary photos.
+    /// </summary>
+    public double[]? RigViewFromPano { get; set; }
+
+    /// <summary>
+    /// The up direction gravity estimation should trust: the camera's own <see cref="Up"/>, or for a 360 view its panorama's up,
+    /// -(row 1 of view_from_pano^T B) with B's rows = right, down, forward in world.
+    /// </summary>
+    public Vector3 GravityUp
+    {
+        get
+        {
+            if (RigViewFromPano is not { Length: 9 } v) return Up;
+            var r = Right; var d = -Up; var f = Forward;
+            // row 1 of V^T B = sum_k V[k,1] * B_k
+            var down = (float)v[1] * r + (float)v[4] * d + (float)v[7] * f;
+            return -down;
+        }
+    }
+
+    /// <summary>
     /// The same camera looking at a resized version of its image.
     ///
     /// Training cannot run at capture resolution - a 3120x4160 phone photo is 13 megapixels, and
@@ -83,6 +107,7 @@ public class CameraParams
             Position = Position,
             Forward = Forward,
             Up = Up,
+            RigViewFromPano = RigViewFromPano,
         };
     }
 

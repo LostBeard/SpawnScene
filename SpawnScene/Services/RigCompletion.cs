@@ -103,6 +103,10 @@ public static class RigCompletion
             }
             used++;
         }
+        // Every rig view with a pose remembers its place in the panorama, so gravity estimation can use the panorama's up
+        // (CameraParams.GravityUp) instead of an up/down view's horizontal one.
+        for (int i = 0; i < rig.Count; i++)
+            if (rig[i] is { } rv && cams[i] is { } cam) cam.RigViewFromPano = rv.ViewFromPano;
         string summary = $"rig completion: filled {filled} view(s) from {used} frame(s); {noAnchor} frame(s) had no placed view; " +
             $"{rejected} frame(s) refused (placed views disagree > {maxSpreadDeg:F1} deg); worst rig spread {worst:F2} deg";
         return new Result(filled, used, noAnchor, worst, summary);

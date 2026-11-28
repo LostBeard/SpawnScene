@@ -264,6 +264,8 @@ public partial class Studio : IAsyncDisposable
             SuperResOverride = superResQ switch { "off" or "0" => SuperResolutionMode.Off, "on" or "1" => SuperResolutionMode.On, _ => SuperResolutionMode.Auto };
         // &occfill=0: no hidden background layer behind a single photo's depth edges (DepthToGaussianKernel.OcclusionFillEnabled).
         if (query.TryGetValue("occfill", out var ofq)) DepthToGaussianKernel.OcclusionFillEnabled = ofq is not ("0" or "false");
+        // &rigcomplete=0 (harness A/B): leave a 360 frame's unplaced views unplaced, as before RigCompletion (8d8eb32).
+        if (query.TryGetValue("rigcomplete", out var rcq)) MultiViewGenerationService.RigCompletionEnabled = rcq is not ("0" or "false");
         // &mcmc=1: MCMC density (Studio.Training McmcOption) instead of clone/split/prune.
         if (query.TryGetValue("mcmc", out var mcq)) McmcOption = mcq is "1" or "true";
         if (query.TryGetValue("absgrad", out var agq))

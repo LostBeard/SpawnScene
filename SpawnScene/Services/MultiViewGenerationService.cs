@@ -48,6 +48,9 @@ public class MultiViewGenerationService
     /// no entry and no camera were simply never placed.</summary>
     public Dictionary<int, string> LastDropReasons { get; } = new();
 
+    /// <summary>360 views SfM leaves out get their frame's rig pose (RigCompletion). Default on; &amp;rigcomplete=0 for an A/B.</summary>
+    public static bool RigCompletionEnabled { get; set; } = true;
+
     /// <summary>Where <see cref="LastCameras"/> came from: sfm, dav3, dav3-chunked or fallback.</summary>
     public string LastPoseSource { get; private set; } = "none";
 
@@ -869,7 +872,7 @@ public class MultiViewGenerationService
         // 360 frames: a view SfM could not place (sky and ground: no features; or dropped as misplaced) shares its frame's centre
         // and differs from the frame's placed views by a KNOWN rotation, so it gets that pose exactly (RigCompletion). Big Sur:
         // 93 of 120 views placed, never an up or down view - those directions trained on nothing.
-        if (images.Any(im => im.Rig != null))
+        if (RigCompletionEnabled && images.Any(im => im.Rig != null))
         {
             var rigResult = RigCompletion.Complete(images.Select(im => im.Rig).ToList(), cameras);
             Console.WriteLine($"[BA] {rigResult.Summary}");

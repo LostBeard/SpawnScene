@@ -143,4 +143,36 @@ public class RigCompletionTests
         Assert.That(RigCompletion.FromRing10Name("bigsur_0706_003231_h030.jpg"), Is.Null, "not a Ring10 heading");
         Assert.That(RigCompletion.FromRing10Name("room.png"), Is.Null);
     }
+
+    /// <summary>
+    /// Gravity on a filled Ring10 capture: an up/down view's own up is horizontal (the pair cancel), so camera ups agree only
+    /// ~0.8 x the horizon's agreement - right at WorldSpaceGeometry.MinUpAgreement (Big Sur B arm: "80.0%", passed only through
+    /// the secondary gate). With RigViewFromPano each view votes with its panorama's up and agreement is ~1.
+    /// </summary>
+    [Test]
+    public void FilledRig_VotesWithThePanoramaUp_ForGravity()
+    {
+        var rng = new Random(9);
+        var rig = new List<RigCompletion.RigView?>();
+        var truth = new List<CameraParams>();
+        for (int f = 0; f < 12; f++)
+        {
+            // Panoramas held upright (yaw only) with a little wobble, as a 360 camera on a stick or drone.
+            var wobble = Quaternion.CreateFromAxisAngle(Vector3.Normalize(new Vector3((float)rng.NextDouble() - 0.5f, 0, (float)rng.NextDouble() - 0.5f)), (float)(2 * Math.PI / 180));
+            var q = wobble * Quaternion.CreateFromAxisAngle(Vector3.UnitY, (float)(rng.NextDouble() * 2 * Math.PI));
+            var (r, t) = Frame($"f{f}", new Vector3(f, 0, 0), q);
+            rig.AddRange(r); truth.AddRange(t);
+        }
+        var cams = new CameraParams?[truth.Count];
+        for (int i = 0; i < truth.Count; i++) if (i % 10 < 8) cams[i] = truth[i];   // SfM placed the horizon views only
+
+        RigCompletion.Complete(rig, cams);
+
+        var plain = cams.Select(c => new CameraParams { Position = c!.Position, Forward = c.Forward, Up = c.Up }).ToList();
+        Assert.That(WorldSpaceGeometry.TryEstimateSceneUp(plain, out _, out float without), Is.True);   // via the secondary gate
+        Assert.That(without, Is.LessThan(WorldSpaceGeometry.MinUpAgreement), "without the rig, the pole views' ups cancel: ~0.8 x");
+        Assert.That(WorldSpaceGeometry.TryEstimateSceneUp(cams!, out var up, out float with), Is.True);
+        Assert.That(with, Is.GreaterThan(0.99f), "with the rig, every view votes with its panorama's up");
+        Assert.That(Vector3.Dot(up, Vector3.UnitY), Is.GreaterThan(MathF.Cos(1f * MathF.PI / 180)), "and that up is the true one");
+    }
 }

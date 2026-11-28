@@ -252,13 +252,19 @@ public partial class Studio
         {
             // MEASURED 2026-10-02: on a small room (Bathroom, 24 training photos) neither resolution nor iterations moved
             // the views between the photos; coverage does. Say so where the photos are added.
-            parent.AddChild(new UILabel
-            {
-                X = x, Y = y - 6,
-                Text = "Best results: many overlapping photos from many positions - coverage matters more than any setting.",
-                FontSize = FontSize.Caption, Color = UITheme.Current.TextMuted,
-            });
-            y += 18;
+            // Wraps (was a one-line label that ran past the column on a narrow window, seen 2026-11-28).
+            y = AddWrappedNote(parent, x, y - 6, w,
+                "Best results: many overlapping photos from many positions - coverage matters more than any setting.");
+        }
+
+        // 360 sources (each 2:1 photo or video frame was split into 10 views, Equirect360Converter): how to shoot one well
+        // (Research/360-video-2026-10-15.md, capture guidance).
+        if (sources.Any(s => s.RigFrame != null))
+        {
+            y = AddWrappedNote(parent, x, y, w,
+                "360 capture: each panorama is split into 10 views. Hold the camera on a pole above your head, move slowly and " +
+                "steadily, keep about 1 m from walls (never under 30 cm), go around the edge of the space, then across it, and end " +
+                "where you started. Even light; a fast shutter indoors.");
         }
 
         // Why the latest generate left photos out (SfM's own reason, MultiViewGenerationService.LastDropReasons): the
@@ -611,22 +617,26 @@ public partial class Studio
             });
         }
         y += ((choices.Length + perRow - 1) / perRow) * (h + gap) + 2;
-        if (hint != null)
-        {
-            // Height from the real wrap (GameUI MeasureHeight, the same font and word breaks Draw uses). A character-count
-            // estimate either ran a three-line hint into the next heading or left gaps; it stays only as the fallback for a
-            // font atlas that is not ready yet.
-            var block = parent.AddChild(new UITextBlock
-            {
-                X = x, Y = y, Width = width,
-                Text = hint, FontSize = FontSize.Caption, Color = UITheme.Current.TextMuted,
-            });
-            float hintH = block.MeasureHeight(_gameUI.Renderer);
-            if (hintH <= 0) hintH = Math.Max(1, (int)Math.Ceiling(hint.Length * 5.6f / Math.Max(1f, width))) * 18;
-            block.Height = hintH;
-            y += hintH + 4;
-        }
+        if (hint != null) y = AddWrappedNote(parent, x, y, width, hint);
         return y + 10;
+    }
+
+    /// <summary>
+    /// A muted caption that wraps to <paramref name="width"/>; returns the y below it. Height from the real wrap (GameUI MeasureHeight,
+    /// the same font and word breaks Draw uses). A character-count estimate either ran a three-line hint into the next heading or left
+    /// gaps; it stays only as the fallback for a font atlas that is not ready yet.
+    /// </summary>
+    private float AddWrappedNote(UIElement parent, float x, float y, float width, string text)
+    {
+        var block = parent.AddChild(new UITextBlock
+        {
+            X = x, Y = y, Width = width,
+            Text = text, FontSize = FontSize.Caption, Color = UITheme.Current.TextMuted,
+        });
+        float h = block.MeasureHeight(_gameUI.Renderer);
+        if (h <= 0) h = Math.Max(1, (int)Math.Ceiling(text.Length * 5.6f / Math.Max(1f, width))) * 18;
+        block.Height = h;
+        return y + h + 4;
     }
 
     private void BuildGenerateFooter(UIElement parent, float y, float width)

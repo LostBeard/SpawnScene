@@ -53,7 +53,10 @@ high-error-pixel count over K views is a small extension of code we have.
    quality with ~6x fewer splats, which also speeds up the viewer and VR.
 2. **PERF-GS's per-step costs** (BSD-3), in order of expected win for us: checkpointed backward, cluster culling, BF16 moments.
    Each is A/B'd separately (exact or within noise, TrainerGate PASS).
-3. **AnySplat as a fast preview**: ask Tuvok (ML) about the cost of an ONNX export + ops; no SpawnScene work until it runs.
+3. **AnySplat as a fast preview**: Tuvok (ML, 11-28): feasible. ML already runs DA3's VGGT-style any-view transformer bit-exact,
+   so only the Gaussian/pose heads and the voxelisation (a native ML kernel, since its scatter ops won't export cleanly) are new.
+   Estimate 2-4 days to parity plus an API returning Gaussians + per-view K/RT on the device. Weights ~2 GB fp16, loaded through OPFS.
+   On his list after the GEMM speed work; no SpawnScene work until it runs.
 
 Sources: github.com/apple-aiml-research/ml-sharp (LICENSE, LICENSE_MODEL), huggingface.co/apple/Sharp, github.com/VAST-AI-Research/TripoSplat,
 github.com/imlixinyang/FlashWorld, github.com/ByteDance-Seed/Depth-Anything-3 (README model zoo), github.com/nv-tlabs/lyra +

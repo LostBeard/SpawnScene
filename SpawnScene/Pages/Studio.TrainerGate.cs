@@ -352,6 +352,9 @@ public partial class Studio
             // -- Floater census: front shares on a scene with a known answer, the carve, and its red check --
             if (!await FloaterCensusGateAsync(cam)) return;
 
+            // -- Multi-view error count (FastGS densify): the map, the counts vs the CPU tile model, the gate, red checks --
+            if (!await ErrorCountGateAsync(packedDc, n, cam, depthNear, depthFar)) return;
+
             // -- Per-photo exposure: a known colour transform of the scene's own render is recovered --
             if (!await ExposureGateAsync(trainer, splatBuf, n, cam, depthNear, depthFar)) return;
 

@@ -46,6 +46,23 @@ We already have several of these: AbsGS densify, revised opacity, random backgro
 subgroup backward, the floater census. The census already counts, per splat, what lies in front of each photo, so FastGS's per-splat
 high-error-pixel count over K views is a small extension of code we have.
 
+## FastGS's gate in our trainer: first A/B (2026-11-28)
+
+`&mvdensify=10` (opt-in; SplatTrainerGpu.ErrorCount.cs, implemented from the paper). TrainerGate: the count matches the CPU tile model
+exactly (14,346 = 14,346), and the densify gate is exact; mutation red check FAILS as it should. 7K parity protocol (tw flags: COLMAP poses,
+geometry on, own size, llffhold=8), one run at a time:
+
+| Scene | splats | training | held out PSNR / SSIM |
+|---|---|---|---|
+| TruckFull defaults | 925,359 | 133.6 s | 24.833 / 0.8797 |
+| TruckFull &mvdensify=10 | 614,937 (-34%) | 127.8 s | 24.738 / 0.8750 |
+| Bicycle defaults | 2,957,893 | 247.2 s | 24.896 / 0.7538 |
+| Bicycle &mvdensify=10 | 1,919,138 (-35%) | 204.8 s | 24.727 / 0.7338 |
+
+As FastGS specifies it, the gate takes a third of the splats out and costs 0.10-0.17 dB (Bicycle SSIM -0.020). FastGS gates a much looser
+base bar (3DGS's 2e-4, growth every 500 iterations); ours is AbsGS at 6e-4 every 100, already selective, so the gate removes growth the
+scene needs. Next: the gate with a looser bar (so the gate, not the bar, chooses), and a lower count bar.
+
 ## What I am doing next
 
 1. **FastGS's multi-view densify + prune in our trainer** (MIT; ported from the paper and its code). A/B against today's defaults on

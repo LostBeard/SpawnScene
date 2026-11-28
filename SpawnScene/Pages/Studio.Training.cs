@@ -86,6 +86,17 @@ public partial class Studio
     public static bool AbsGradOption { get; set; } = true;
 
     /// <summary>
+    /// <c>&amp;mvdensify=K</c>: FastGS's multi-view consistent densification (SplatTrainerGpu.ErrorCount) - before each densify, K
+    /// sampled training views count, per splat, the high-error pixels it blends into; a splat grows only when that count averaged
+    /// over the K views is above <see cref="MultiViewDensifyMinAvg"/>. 0 = off (OPT-IN until its A/B, Research/splat-landscape-2026-11-28.md).
+    /// </summary>
+    public static int MultiViewDensifyViews { get; set; } = 0;
+    /// <summary><c>&amp;mvthresh=X</c>: a pixel is high error above this min-max normalised error (FastGS 0.1).</summary>
+    public static float MultiViewDensifyThreshold { get; set; } = 0.1f;
+    /// <summary><c>&amp;mvmin=N</c>: grow only when floor(count / K) &gt; N (FastGS 5).</summary>
+    public static int MultiViewDensifyMinAvg { get; set; } = 5;
+
+    /// <summary>
     /// <c>&amp;mcmc=1</c>: density by "3DGS as MCMC" (gsplat MCMCStrategy) instead of clone/split/prune + opacity resets -
     /// dead Gaussians relocated onto live ones by opacity and 5% growth per step toward the cap (GpuMcmc) every
     /// <see cref="DensifyEveryIters"/> from 500 to <see cref="McmcUntilIter"/>, opacity and scale regularisers 0.01, position
@@ -1092,6 +1103,8 @@ public partial class Studio
                             cpuDrainMs += System.Diagnostics.Stopwatch.GetElapsedTime(drain0).TotalMilliseconds;
                         }
                         long dens0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                        if (densifying && !McmcOption && MultiViewDensifyViews > 0)
+                            await GateDensifyByMultiViewErrorAsync(packed, n, views, targets, supervised, box, w, h, g + 1);
                         var grown = McmcOption
                             ? await McmcStepAsync(packed, n, (uint)(4321 + g))
                             : await DensifyAsync(
@@ -1372,6 +1385,47 @@ public partial class Studio
 
     /// <summary>One in-training carve: census over the supervised views, floaters' opacity to 0 (the densify step that
     /// follows prunes them).</summary>
+    /// <summary>
+    /// FastGS's multi-view gate (<see cref="MultiViewDensifyViews"/>): count, over K supervised views sampled without replacement
+    /// (seeded by the iteration, so a run repeats), the high-error pixels each splat blends into, then zero the densify gradient of
+    /// every splat under (<see cref="MultiViewDensifyMinAvg"/> + 1) x K. The training loop sets its own target and renders afresh every
+    /// step, so the views rendered here leave nothing behind.
+    /// </summary>
+    private async Task GateDensifyByMultiViewErrorAsync(MemoryBuffer1D<float, Stride1D.Dense> packed, int n,
+        IReadOnlyList<TrainingView> views, MemoryBuffer1D<uint, Stride1D.Dense> targets, IReadOnlyList<int> supervised,
+        SplatBounds.Aabb box, int w, int h, int iter)
+    {
+        if (_trainer!.TrainableVolume != null || supervised.Count == 0) return;   // a partitioned block keeps its own growth rules
+        var t0 = DateTime.UtcNow;
+        int k = Math.Min(MultiViewDensifyViews, supervised.Count);
+        var pool = supervised.ToList();
+        var rng = new Random(7919 * iter + 17);
+        _trainer.ResetErrorCount(n);
+        for (int s = 0; s < k; s++)
+        {
+            int pick = rng.Next(pool.Count);
+            int vi = pool[pick];
+            pool.RemoveAt(pick);
+            _trainer.SetTargetFrom(targets, vi);
+            var cam = views[vi].Camera.ScaledTo(w, h);
+            var (near, far) = SplatBounds.DepthRangeFor(box, cam);
+            await _trainer.AccumulateErrorCountAsync(packed, n, cam, near, far, MultiViewDensifyThreshold);
+        }
+        uint minTotal = (uint)((MultiViewDensifyMinAvg + 1) * k);
+        _trainer.GateDensifyStatsByErrorCount(n, minTotal);
+        if (MultiViewDensifyLogEvery > 0 && (++_mvGateCount % MultiViewDensifyLogEvery) == 1)
+        {
+            // CPU transfer: one diagnostic histogram per few densifies (how many splats the gate lets grow), not the scene.
+            var counts = await _trainer.ReadErrorCountAsync(n);
+            int pass = counts.Count(c => c >= minTotal);
+            Console.WriteLine($"[MVDensify] iter {iter}: {k} views, {pass:N0} of {n:N0} splats ({(n > 0 ? pass / (double)n : 0):P1}) " +
+                $"may grow (>= {minTotal} high-error px), {(DateTime.UtcNow - t0).TotalMilliseconds:F0} ms");
+        }
+    }
+    int _mvGateCount;
+    /// <summary>Print the gate's pass rate every Nth densify (0 = never; the read is a diagnostic).</summary>
+    public static int MultiViewDensifyLogEvery { get; set; } = 10;
+
     private async Task CarveDuringTrainingAsync(MemoryBuffer1D<float, Stride1D.Dense> packed, int n,
         IReadOnlyList<TrainingView> views, IReadOnlyList<int> supervised, SplatBounds.Aabb box, int w, int h, int iter,
         DepthFusionInit.DepthTargets? depthRef)

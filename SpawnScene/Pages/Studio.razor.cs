@@ -268,6 +268,11 @@ public partial class Studio : IAsyncDisposable
         if (query.TryGetValue("rigcomplete", out var rcq)) MultiViewGenerationService.RigCompletionEnabled = rcq is not ("0" or "false");
         // &mcmc=1: MCMC density (Studio.Training McmcOption) instead of clone/split/prune.
         if (query.TryGetValue("mcmc", out var mcq)) McmcOption = mcq is "1" or "true";
+        // &mvdensify=K (&mvthresh=X, &mvmin=N): FastGS multi-view consistent densification (Studio.Training MultiViewDensifyViews).
+        if (query.TryGetValue("mvdensify", out var mvdq) && int.TryParse(mvdq, out var mvk)) MultiViewDensifyViews = Math.Max(0, mvk);
+        if (query.TryGetValue("mvthresh", out var mvtq) && float.TryParse(mvtq, System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var mvt)) MultiViewDensifyThreshold = mvt;
+        if (query.TryGetValue("mvmin", out var mvmq) && int.TryParse(mvmq, out var mvm)) MultiViewDensifyMinAvg = Math.Max(0, mvm);
         if (query.TryGetValue("absgrad", out var agq))
         {
             AbsGradOption = agq is not ("0" or "false");

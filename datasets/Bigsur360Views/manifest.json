@@ -2,6 +2,7 @@
  "name": "Bigsur360Views",
  "source": "D:\\users\\tj\\Projects\\_data360",
  "imageDir": "bigsur_wide_views",
+ "rig": "ring10",
  "images": [
   "bigsur_0706_003231_down.jpg",
   "bigsur_0706_003231_h000.jpg",

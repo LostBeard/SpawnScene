@@ -98,6 +98,7 @@ public static class RigCompletion
                     Position = centre,
                     Forward = new Vector3((float)b[2, 0], (float)b[2, 1], (float)b[2, 2]),
                     Up = new Vector3((float)-b[1, 0], (float)-b[1, 1], (float)-b[1, 2]),
+                    FilledByRig = true,
                 };
                 filled++;
             }

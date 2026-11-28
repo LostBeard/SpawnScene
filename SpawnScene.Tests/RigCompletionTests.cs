@@ -68,6 +68,8 @@ public class RigCompletionTests
             Assert.That(AngleDeg(cams[i]!.Up, truth[i].Up), Is.LessThan(1e-3), $"{EquirectProjection.Ring10[i].Name} up");
             Assert.That(Vector3.Distance(cams[i]!.Position, centre), Is.LessThan(1e-5));
             Assert.That(cams[i]!.FocalX, Is.EqualTo(Focal));
+            Assert.That(cams[i]!.FilledByRig, Is.EqualTo(i != 2), "only the filled views are marked (Wander leaves them out)");
+            Assert.That(cams[i]!.RigViewFromPano, Is.EqualTo(rig[i]!.ViewFromPano), "every rig view remembers its rotation (GravityUp)");
         }
     }
 

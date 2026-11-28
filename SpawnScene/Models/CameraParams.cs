@@ -57,6 +57,12 @@ public class CameraParams
     public double[]? RigViewFromPano { get; set; }
 
     /// <summary>
+    /// The pose came from RigCompletion (its 360 frame's placed views turned by the rig), not from SfM. Such a view is a known
+    /// panorama seen in another direction: it adds no place to the capture path (Studio.Wander leaves it out).
+    /// </summary>
+    public bool FilledByRig { get; set; }
+
+    /// <summary>
     /// The up direction gravity estimation should trust: the camera's own <see cref="Up"/>, or for a 360 view its panorama's up,
     /// -(row 1 of view_from_pano^T B) with B's rows = right, down, forward in world.
     /// </summary>
@@ -108,6 +114,7 @@ public class CameraParams
             Forward = Forward,
             Up = Up,
             RigViewFromPano = RigViewFromPano,
+            FilledByRig = FilledByRig,
         };
     }
 

@@ -24,7 +24,11 @@ public partial class Studio
     /// </remarks>
     private async Task CaptureWanderViewsAsync(GaussianScene scene)
     {
-        var cams = scene.TrainingCameras;
+        // Views RigCompletion filled (CameraParams.FilledByRig) are the capture's own panoramas turned: no new place on the
+        // capture path, and their up/down views would move the subject fit and the headings. Wander is built from the placed
+        // views only, so a 360 capture gets the same Wander views with and without rig completion (the 11-28 A/B did not).
+        var keep = Enumerable.Range(0, scene.TrainingCameras.Count).Where(i => !scene.TrainingCameras[i].FilledByRig).ToList();
+        var cams = keep.Select(i => scene.TrainingCameras[i]).ToList();
         if (cams.Count < 4) { Console.WriteLine("[Wander] skipped: fewer than 4 cameras"); return; }
 
         // Frame-fit anchors: photo poses with their sorted-name index.
@@ -32,7 +36,7 @@ public partial class Studio
         var sorted = names.OrderBy(n => n, StringComparer.Ordinal).ToList();
         foreach (int i in new[] { 0, cams.Count / 3, 2 * cams.Count / 3 })
         {
-            var tv = scene.TrainingViews[i];
+            var tv = scene.TrainingViews[keep[i]];
             await ParkOnGroundTruthPoseAsync($"sup-{sorted.IndexOf(tv.ImageName)}", tv.Camera);
         }
 
@@ -42,7 +46,7 @@ public partial class Studio
         foreach (var c in cams)
         {
             var d = Vector3.Normalize(c.Forward);
-            upSum += Vector3.Normalize(c.Up);
+            upSum += Vector3.Normalize(c.GravityUp);   // a 360 view's panorama up (CameraParams.GravityUp)
             // (I - d d^T) p = (I - d d^T) o, summed over cameras.
             for (int r = 0; r < 3; r++)
             {

@@ -58,7 +58,13 @@ async function ensureChrome({ headless = false } = {}) {
       `(Trip=9223, Tuvok=9224). SPAWNSCENE_CDP_ATTACH=1 only when you mean to share.`);
   }
 
-  const profile = path.join(os.tmpdir(), `spawnscene-harness-${PORT}`);
+  // The profile holds OPFS: downloaded models (DAv3, LaMa, MI-GAN, matchers) and saved projects, GBs over a run. Never on C:
+  // (TJ 2026-11-27: the OS drive nearly filled from browser model data). SPAWNSCENE_PROFILE_ROOT picks the folder; the default is
+  // T:\_harness_profiles on TJ's machines, falling back to the temp dir only where T: does not exist.
+  const profileRoot = process.env.SPAWNSCENE_PROFILE_ROOT
+    || (fs.existsSync('T:\\') ? 'T:\\_harness_profiles' : os.tmpdir());
+  const profile = path.join(profileRoot, `spawnscene-harness-${PORT}`);
+  console.log(`[chrome] profile ${profile}`);
   fs.mkdirSync(profile, { recursive: true });
 
   const args = [

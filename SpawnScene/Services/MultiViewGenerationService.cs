@@ -1532,7 +1532,8 @@ public class MultiViewGenerationService
         {
             // Preference, not a failure.
         }
-        catch (Exception ex)
+        // A matcher FAULT is not an SfM failure to fall back from: it fails the generate (FeatureMatchingException).
+        catch (Exception ex) when (ex is not FeatureMatchingException)
         {
             System.Array.Clear(cameras);
             System.Array.Clear(allPoses);
@@ -2358,7 +2359,8 @@ public class MultiViewGenerationService
                 $"{(DateTime.UtcNow - t0).TotalSeconds:F1}s");
             return m;
         }
-        catch (Exception ex)
+        // A matcher FAULT fails the generate (FeatureMatchingException); only a failed measurement falls back to the spread.
+        catch (Exception ex) when (ex is not FeatureMatchingException)
         {
             Console.WriteLine($"[MultiView] overlap measurement failed ({ex.Message}); using an even spread.");
             return null;

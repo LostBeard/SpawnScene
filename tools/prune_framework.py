@@ -33,13 +33,16 @@ while todo:
             text = f.read()
         todo.extend(m for m in set(name_pat.findall(text)) if m in present and m not in keep)
 
-# Names the kept files mention that are NOT on disk: a folder the app cannot boot from.
+# Names the kept files mention that are NOT on disk: a folder the app cannot boot from. Library JS initializers
+# (<Package>.<fp>.lib.module.js, e.g. SpawnJS 3.0.12) are published to wwwroot itself, not _framework: they count as present
+# there and are never pruned (this script only deletes inside _framework).
+root_files = {n for n in os.listdir(wwwroot) if os.path.isfile(os.path.join(wwwroot, n))}
 missing = set()
 for n in keep:
     if n.endswith((".js", ".json", ".mjs")):
         with open(os.path.join(fw, n), encoding="utf-8", errors="ignore") as f:
             missing.update(m for m in name_pat.findall(f.read()) if fingerprinted.match(m) and m not in present
-                           and m.endswith((".wasm", ".dat", ".js", ".pdb")))
+                           and m not in root_files and m.endswith((".wasm", ".dat", ".js", ".pdb")))
 if missing:
     print(f"WARNING: {len(missing)} referenced framework files are missing, e.g. {sorted(missing)[:3]}")
 if len(keep) < 20:

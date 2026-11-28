@@ -124,6 +124,7 @@ public class ImageImportService : IDisposable
             }
         }
 
+        bool failed = false;
         try
         {
             int imageCount = files.Count;
@@ -232,13 +233,15 @@ public class ImageImportService : IDisposable
         }
         catch (Exception ex)
         {
+            failed = true;
             Status = $"Import error: {ex.Message}";
             Console.WriteLine($"[Import] Error: {ex}");
         }
         finally
         {
             IsProcessing = false;
-            Status = $"{_images.Count} images imported, {_pairs.Count} pairs matched";
+            // Only a finished import gets the summary; overwriting the error left the user reading "0 pairs matched".
+            if (!failed) Status = $"{_images.Count} images imported, {_pairs.Count} pairs matched";
             NotifyChanged();
         }
     }
@@ -425,6 +428,7 @@ public class ImageImportService : IDisposable
             catch (Exception ex) { Console.WriteLine($"[Import] GPU init failed: {ex.Message}"); }
         }
 
+        bool failed = false;
         try
         {
             for (int i = 0; i < images.Count; i++)
@@ -504,15 +508,19 @@ public class ImageImportService : IDisposable
 
             Progress = 1.0f;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            Status = $"Import error: {ex.Message}";
+            failed = true;
+            Status = $"Feature matching failed: {ex.Message}";
             Console.WriteLine($"[Import] Error: {ex}");
+            // A fault is not "no matches": the generate's fallbacks must not turn it into a wrong scene (FeatureMatchingException).
+            throw new FeatureMatchingException($"Feature matching failed: {ex.Message}", ex);
         }
         finally
         {
             IsProcessing = false;
-            Status = $"{_images.Count} images imported, {_pairs.Count} pairs matched";
+            // Only a finished import gets the summary; overwriting the error left the user reading "0 pairs matched".
+            if (!failed) Status = $"{_images.Count} images imported, {_pairs.Count} pairs matched";
             NotifyChanged();
         }
     }
@@ -825,6 +833,7 @@ public class ImageImportService : IDisposable
             catch (Exception ex) { Console.WriteLine($"[Import] GPU init failed: {ex.Message}"); }
         }
 
+        bool failed = false;
         try
         {
             // Fetch the file list from the dataset
@@ -1025,13 +1034,15 @@ public class ImageImportService : IDisposable
         }
         catch (Exception ex)
         {
+            failed = true;
             Status = $"Import error: {ex.Message}";
             Console.WriteLine($"[Import] Error: {ex}");
         }
         finally
         {
             IsProcessing = false;
-            Status = $"{_images.Count} images imported, {_pairs.Count} pairs matched";
+            // Only a finished import gets the summary; overwriting the error left the user reading "0 pairs matched".
+            if (!failed) Status = $"{_images.Count} images imported, {_pairs.Count} pairs matched";
             NotifyChanged();
         }
     }

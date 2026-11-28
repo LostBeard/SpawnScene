@@ -1,6 +1,6 @@
 {
   "name": "PineconeColmap",
-  "source": "F:\\Downloads\\spawnscene-samples\\colmap_pinecone\\undistorted",
+  "source": "E:\\Downloads\\spawnscene-samples\\colmap_pinecone\\undistorted",
   "imageDir": "images",
   "images": [
     "001.jpg",

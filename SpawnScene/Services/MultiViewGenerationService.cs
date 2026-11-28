@@ -865,6 +865,16 @@ public class MultiViewGenerationService
         // A camera nobody could place reliably is wrong: leaving it in trains the scene against a photo from the wrong
         // viewpoint. Drop it (the caller skips null cameras) and say so.
         foreach (int c in dropped) cameras[posed[c]] = null;
+
+        // 360 frames: a view SfM could not place (sky and ground: no features; or dropped as misplaced) shares its frame's centre
+        // and differs from the frame's placed views by a KNOWN rotation, so it gets that pose exactly (RigCompletion). Big Sur:
+        // 93 of 120 views placed, never an up or down view - those directions trained on nothing.
+        if (images.Any(im => im.Rig != null))
+        {
+            var rigResult = RigCompletion.Complete(images.Select(im => im.Rig).ToList(), cameras);
+            Console.WriteLine($"[BA] {rigResult.Summary}");
+            for (int i = 0; i < cameras.Length; i++) if (cameras[i] != null) LastDropReasons.Remove(i);
+        }
         if (dense != null && dropped.Count > 0)
         {
             var keepPts = new List<System.Numerics.Vector3>(); var keepCol = new List<int>(); var keepTracks = new List<List<(int Camera, int Feature)>>();

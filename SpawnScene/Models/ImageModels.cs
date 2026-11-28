@@ -180,6 +180,9 @@ public class ImportedImage
 
     /// <summary>Estimated camera parameters (from SfM).</summary>
     public CameraParams? EstimatedCamera { get; set; }
+
+    /// <summary>The 360 frame this view was cut from and its rotation in it (RigCompletion); null for an ordinary photo.</summary>
+    public SpawnScene.Services.RigCompletion.RigView? Rig { get; set; }
 }
 
 /// <summary>

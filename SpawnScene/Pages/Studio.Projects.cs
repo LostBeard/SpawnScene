@@ -747,6 +747,8 @@ public partial class Studio
                     SourceHeight = srcH,
                     EstimatedCamera = camera,
                     ExposureStops = exposureStops,
+                    Rig = source.RigFrame != null && source.RigViewFromPano is { Length: 9 } rv
+                        ? new RigCompletion.RigView(source.RigFrame, rv) : null,
                 });
             }
             DecideExposureFromExif(images);

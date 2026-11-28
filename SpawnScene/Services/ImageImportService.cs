@@ -1088,6 +1088,12 @@ public class ImageImportService : IDisposable
         /// <summary>Frames to take from <see cref="Video"/> (evenly spaced slots). 0 = 120.</summary>
         public int VideoFrames { get; set; }
 
+        /// <summary>
+        /// The images are views cut from 360 frames with this rig ("ring10": EquirectProjection.Ring10), named
+        /// <c>&lt;frame&gt;_&lt;view&gt;.jpg</c> (tools/equirect_to_views.py). Empty for ordinary photos: names alone never make a rig.
+        /// </summary>
+        public string Rig { get; set; } = "";
+
         /// <summary>Candidate frames scored per slot; the sharpest is kept. 0 = 3.</summary>
         public int VideoCandidates { get; set; }
     }

@@ -106,7 +106,10 @@ public partial class Studio
                 // Real size, as the file picker records it; the bitmap's pixels are never read here.
                 using var sizeBlob = new Blob(new byte[][] { bytes }, new BlobOptions { Type = "image/jpeg" });
                 using var sizeBitmap = await _js.CallAsync<Blob, ImageBitmap>("createImageBitmap", sizeBlob);
-                await _projectService.AddSourceAsync(project.Id, name, bytes, (int)sizeBitmap.Width, (int)sizeBitmap.Height);
+                // A manifest that declares its images as 360 views ("rig": "ring10") carries the rig into the project, as the
+                // in-browser 360 import will; RigCompletion then poses the views SfM cannot place.
+                var rig = manifest?.Rig == "ring10" ? RigCompletion.FromRing10Name(name) : null;
+                await _projectService.AddSourceAsync(project.Id, name, bytes, (int)sizeBitmap.Width, (int)sizeBitmap.Height, rig);
             }
             Console.WriteLine(
                 $"[Dataset] project {project.Id}: {names.Count} photos stored in " +

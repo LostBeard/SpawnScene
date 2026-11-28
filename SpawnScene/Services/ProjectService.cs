@@ -91,7 +91,8 @@ public class ProjectService
     }
 
     /// <summary>Save a source image file to the project.</summary>
-    public async Task AddSourceAsync(string projectId, string fileName, byte[] data, int width, int height)
+    public async Task AddSourceAsync(string projectId, string fileName, byte[] data, int width, int height,
+        RigCompletion.RigView? rig = null)
     {
         var project = (await ListProjectsAsync()).FirstOrDefault(p => p.Id == projectId);
         if (project == null) return;
@@ -108,6 +109,8 @@ public class ProjectService
             SizeBytes = data.Length,
             Width = width,
             Height = height,
+            RigFrame = rig?.FrameId,
+            RigViewFromPano = rig?.ViewFromPano,
         });
         project.ModifiedAt = DateTime.UtcNow;
         await SaveIndexAsync();

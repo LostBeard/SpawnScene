@@ -28,6 +28,12 @@ public class ProjectSource
     public long SizeBytes { get; set; }
     public int Width { get; set; }
     public int Height { get; set; }
+
+    /// <summary>A view cut from a 360 frame: the frame it came from (views of one frame share a centre). Null for ordinary photos.</summary>
+    public string? RigFrame { get; set; }
+
+    /// <summary>The view's rotation inside its panorama (row-major 3x3 view_from_pano, EquirectProjection.ViewRotation).</summary>
+    public double[]? RigViewFromPano { get; set; }
 }
 
 /// <summary>A generated Gaussian splat scene within a project.</summary>

@@ -31,6 +31,19 @@ Research/360-video-2026-10-15.md "Next" 2. Today a 360 source only works through
   (`tools/compare_pano_poses.py`).
 - Rule 4 audit of the diff: no full-frame `byte[]`, no getImageData of a full frame.
 
+## The debt is wider than the extractor (found 2026-11-28 07:50)
+
+Rule 4 (no bulk bytes in .NET) and "never raw JS" are broken on SpawnScene's whole photo I/O path, not just video import:
+- `Studio.Training` (~2270, training targets): every project photo is read into .NET (`ProjectService.GetSourceAsync` -> `byte[]`),
+  wrapped in a new Blob and decoded with createImageBitmap. Same for `http` dataset photos (`GetByteArrayAsync`).
+- `VideoFrameStore` (dataset-video harness path) keeps frames as `byte[]`; `ProjectService.AddSourceAsync(byte[])` for every import.
+- `Studio.TrainerRenderDump` evaluates its own JS block; `VideoFrameExtractor` its whole pipeline.
+The right fix is the I/O path end to end: a source stays a JS `Blob` / OPFS `File` (ProjectService already has `GetSourceFileAsync`
+used by generate, and a zero-copy `WriteBinaryAsync(Uint8Array)`), decoded straight to `ImageBitmap` / GPU; sharpness as an ILGPU
+kernel; the extractor's seek/draw loop on SpawnJS wrappers (HTMLMediaElement.CurrentTime, OffscreenCanvas.ConvertToBlob, DrawImage
+exist; a "seeked" event await may need adding to SpawnJS). Then the 360 import is a GPU pass on top of a clean path.
+
 ## Open for TJ
 
-Fix `VideoFrameExtractor`'s two debts as part of this (they are on the same path), or as a separate change first?
+Bones' default: the I/O-path fix FIRST, as its own change (it touches every import and every training run, so it gets its own
+full CPU suite + live drive), then the 360 import on top. Say if the order or the scope should differ.

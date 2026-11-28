@@ -28,6 +28,7 @@
     <Compile Include="..\SpawnScene\Services\FeatureDetector.cs" Link="Linked\FeatureDetector.cs" />
     <Compile Include="..\SpawnScene\Services\EquirectProjection.cs" Link="Linked\EquirectProjection.cs" />
     <Compile Include="..\SpawnScene\Services\RigCompletion.cs" Link="Linked\RigCompletion.cs" />
+    <Compile Include="..\SpawnScene\Services\EquirectViewRenderer.cs" Link="Linked\EquirectViewRenderer.cs" />
     <Compile Include="..\SpawnScene\Services\LinearAlgebra.cs" Link="Linked\LinearAlgebra.cs" />
     <Compile Include="..\SpawnScene\Services\GpuFeatureDetector.cs" Link="Linked\GpuFeatureDetector.cs" />
     <Compile Include="..\SpawnScene\Services\FeatureMatcher.cs" Link="Linked\FeatureMatcher.cs" />

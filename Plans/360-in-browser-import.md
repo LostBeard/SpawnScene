@@ -31,7 +31,11 @@ Research/360-video-2026-10-15.md "Next" 2. Today a 360 source only works through
   (`tools/compare_pano_poses.py`).
 - Rule 4 audit of the diff: no full-frame `byte[]`, no getImageData of a full frame.
 
-## The debt is wider than the extractor (found 2026-11-28 07:50)
+## The debt is wider than the extractor (found 2026-11-28 07:50) - FIXED in c83ba88 (same day)
+
+All of the below is done: photos are Blobs / OPFS Files end to end, the extractor has no script and no frame bytes, the harness
+dumps use SpawnJS. What remains for the 360 import is the GPU equirect pass itself (Design 3-4).
+
 
 Rule 4 (no bulk bytes in .NET) and "never raw JS" are broken on SpawnScene's whole photo I/O path, not just video import:
 - `Studio.Training` (~2270, training targets): every project photo is read into .NET (`ProjectService.GetSourceAsync` -> `byte[]`),

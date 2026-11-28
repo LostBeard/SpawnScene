@@ -682,9 +682,9 @@ public class DepthToGaussianKernel
         // released when this call ends). Only a legacy managed image is uploaded.
         bool decodedRgba = await GpuImageOps.EnsureOnDeviceAsync(accelerator, image);
         using var releaseDecoded = decodedRgba ? new ReleaseOnDispose(image) : null;
-        using var uploadedRgba = image.GpuRgba == null
-            ? accelerator.Allocate1D(MemoryMarshal.Cast<byte, int>(image.RgbaPixels.AsSpan()).ToArray()) : null;
-        var rgbaView = image.GpuRgba?.View ?? uploadedRgba!.View;
+        // Pixels are on the device or not at all (Rule 4: no managed photo upload path exists any more).
+        var rgbaView = (image.GpuRgba ?? throw new InvalidOperationException(
+            $"{image.FileName}: no device photo (GpuRgba) and no Source to decode one from")).View;
 
         return await RunUnprojectAsync(accelerator, depth, rgbaView, subsample, edgeSharpness, camera);
     }
@@ -722,9 +722,9 @@ public class DepthToGaussianKernel
         // released when this call ends). Only a legacy managed image is uploaded.
         bool decodedRgba = await GpuImageOps.EnsureOnDeviceAsync(accelerator, image);
         using var releaseDecoded = decodedRgba ? new ReleaseOnDispose(image) : null;
-        using var uploadedRgba = image.GpuRgba == null
-            ? accelerator.Allocate1D(MemoryMarshal.Cast<byte, int>(image.RgbaPixels.AsSpan()).ToArray()) : null;
-        var rgbaView = image.GpuRgba?.View ?? uploadedRgba!.View;
+        // Pixels are on the device or not at all (Rule 4: no managed photo upload path exists any more).
+        var rgbaView = (image.GpuRgba ?? throw new InvalidOperationException(
+            $"{image.FileName}: no device photo (GpuRgba) and no Source to decode one from")).View;
 
         int w = depth.Width;
         int h = depth.Height;
@@ -808,9 +808,9 @@ public class DepthToGaussianKernel
         // released when this call ends). Only a legacy managed image is uploaded.
         bool decodedRgba = await GpuImageOps.EnsureOnDeviceAsync(accelerator, image);
         using var releaseDecoded = decodedRgba ? new ReleaseOnDispose(image) : null;
-        using var uploadedRgba = image.GpuRgba == null
-            ? accelerator.Allocate1D(MemoryMarshal.Cast<byte, int>(image.RgbaPixels.AsSpan()).ToArray()) : null;
-        var rgbaView = image.GpuRgba?.View ?? uploadedRgba!.View;
+        // Pixels are on the device or not at all (Rule 4: no managed photo upload path exists any more).
+        var rgbaView = (image.GpuRgba ?? throw new InvalidOperationException(
+            $"{image.FileName}: no device photo (GpuRgba) and no Source to decode one from")).View;
 
         int w = depth.Width;
         int h = depth.Height;
@@ -1208,6 +1208,12 @@ public class DepthToGaussianKernel
 }
 
 /// <summary>Releases an image's device copy when disposed (for a copy decoded for one call).</summary>
+/// <summary>Releases every image's device photo (<see cref="ImportedImage.DisposeGpu"/>) when a scope ends.</summary>
+internal sealed class ReleaseAllOnDispose(IEnumerable<ImportedImage> images) : IDisposable
+{
+    public void Dispose() { foreach (var im in images) im.DisposeGpu(); }
+}
+
 internal sealed class ReleaseOnDispose : IDisposable
 {
     private ImportedImage? _image;

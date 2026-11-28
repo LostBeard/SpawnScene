@@ -93,7 +93,7 @@ public static class DepthFusionInit
     /// </summary>
     public static async Task<(MemoryBuffer1D<float, Stride1D.Dense> Packed, int Count, Report Report)?> FuseAsync(
         Accelerator a, IReadOnlyList<CameraParams?> cameras, IReadOnlyList<DepthMap?> depths, IReadOnlyList<int> views,
-        IReadOnlyList<Vector3> sparsePoints, IReadOnlyList<byte[]?>? rgba, int stride, float relTol, float maxScale,
+        IReadOnlyList<Vector3> sparsePoints, int stride, float relTol, float maxScale,
         bool snapEdges = false,
         Func<int, Task<(ArrayView1D<int, Stride1D.Dense> Rgba, Action Release)?>>? deviceRgba = null,
         Action<DepthTargets>? keepTargets = null, int targetLongSide = 384, bool keepUncontradicted = false)
@@ -127,16 +127,8 @@ public static class DepthFusionInit
             var d = depths[used[k]]!.Value;
             long px = (long)d.Width * d.Height;
             allDepth.View.SubView(offsets[k], px).CopyFrom(d.Depth.View.SubView(0, px));
-            var pixels = rgba != null && used[k] < rgba.Count ? rgba[used[k]] : null;
-            if (pixels != null && pixels.Length == px * 4)
-            {
-                // CPU transfer: the photo's own pixels, already decoded on the host by the import - colour for the seeds.
-                var words = new int[px];
-                Buffer.BlockCopy(pixels, 0, words, 0, pixels.Length);
-                allRgba.View.SubView(offsets[k], px).CopyFromCPU(words);
-                hasRgba[k] = true;
-            }
-            else if (deviceRgba != null && await deviceRgba(used[k]) is { } dev)
+            // Colour comes from the device photo only (Rule 4: no host pixels exist to upload).
+            if (deviceRgba != null && await deviceRgba(used[k]) is { } dev)
             {
                 // The project flow keeps photos encoded and decodes them onto the device where used (ImportedImage.GpuRgba):
                 // copy this one in (device to device) and let it go before the next.

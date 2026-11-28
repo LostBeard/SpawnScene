@@ -209,13 +209,6 @@ public class DepthEstimationService : IAsyncDisposable
     // ─────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// Run depth estimation from packed RGBA ints already on the .NET heap.
-    /// Prefer <see cref="EstimateDepthFromJsRgbaAsync"/> when pixels are still JS-side.
-    /// </summary>
-    public Task<DepthResult?> EstimateDepthFromPackedRgbaAsync(int[] packedRgba, int width, int height)
-        => RunPipelineAsync(() => _pipe!.EstimateGpuRawAsync(packedRgba, width, height, width, height));
-
-    /// <summary>
     /// Run depth from a JS TypedArray (e.g. ImageData.Data) — JS → GPU via CopyFromJS,
     /// no managed <c>int[]</c> crossing.
     /// </summary>
@@ -249,11 +242,8 @@ public class DepthEstimationService : IAsyncDisposable
             }
         }
 
-        // Legacy managed import (feature/SfM path).
-        var packedRgba = System.Runtime.InteropServices.MemoryMarshal
-            .Cast<byte, int>(image.RgbaPixels.AsSpan()).ToArray();
-
-        return await EstimateDepthFromPackedRgbaAsync(packedRgba, image.Width, image.Height);
+        // Pixels are on the device or not at all (Rule 4: there is no managed photo path any more).
+        throw new InvalidOperationException($"{image.FileName}: no device photo (GpuRgba) and no Source to decode one from");
     }
 
     /// <summary>
@@ -350,12 +340,9 @@ public class DepthEstimationService : IAsyncDisposable
     public sealed class MultiViewUploadCache : IDisposable
     {
         private readonly GpuService _gpu;
-        private readonly Dictionary<ImportedImage, MemoryBuffer1D<int, Stride1D.Dense>> _cache = new();
 
         public MultiViewUploadCache(GpuService gpu) => _gpu = gpu;
 
-        public int Uploads { get; private set; }
-        public int Reuses { get; private set; }
 
         public async Task<IReadOnlyList<ArrayView1D<int, Stride1D.Dense>>> ViewsForAsync(
             IReadOnlyList<ImportedImage> images, int count)
@@ -370,28 +357,10 @@ public class DepthEstimationService : IAsyncDisposable
                 // GPU-first import: hand out the image's own device buffer, decoding it from its Source if it has
                 // none right now. A copy decoded HERE is released with the others (Release / Dispose); one the image
                 // already had is not ours to free.
-                if (image.GpuRgba != null || image.Source != null)
-                {
-                    if (await GpuImageOps.EnsureOnDeviceAsync(accelerator, image)) _decoded.Add(image);
-                    views[i] = image.GpuRgba!.View;
-                    continue;
-                }
-                if (_cache.TryGetValue(image, out var existing))
-                {
-                    Reuses++;
-                    views[i] = existing.View;
-                    continue;
-                }
-
-                // One managed span -> one GPU buffer. The span is a VIEW of the existing pixels,
-                // so nothing is copied on the .NET heap on the way.
-                var pixels = System.Runtime.InteropServices.MemoryMarshal
-                    .Cast<byte, int>(image.RgbaPixels.AsSpan());
-                var buffer = accelerator.Allocate1D<int>(pixels.Length);
-                buffer.View.BaseView.CopyFromCPU(pixels);
-                _cache[image] = buffer;
-                Uploads++;
-                views[i] = buffer.View;
+                if (image.GpuRgba == null && image.Source == null)
+                    throw new InvalidOperationException($"{image.FileName}: no device photo (GpuRgba) and no Source to decode one from");
+                if (await GpuImageOps.EnsureOnDeviceAsync(accelerator, image)) _decoded.Add(image);
+                views[i] = image.GpuRgba!.View;
             }
             await accelerator.SynchronizeAsync();
             return views;
@@ -408,7 +377,6 @@ public class DepthEstimationService : IAsyncDisposable
         {
             foreach (var image in images)
             {
-                if (_cache.Remove(image, out var buffer)) { buffer.Dispose(); Released++; }
                 if (_decoded.Remove(image)) { image.DisposeGpu(); Released++; }
             }
         }
@@ -420,20 +388,9 @@ public class DepthEstimationService : IAsyncDisposable
 
         public void Dispose()
         {
-            foreach (var b in _cache.Values) b.Dispose();
-            _cache.Clear();
             foreach (var image in _decoded) image.DisposeGpu();
             _decoded.Clear();
         }
-    }
-
-    private static int[][] BuildManagedFrames(IReadOnlyList<ImportedImage> images, int n)
-    {
-        var frames = new int[n][];
-        for (int i = 0; i < n; i++)
-            frames[i] = System.Runtime.InteropServices.MemoryMarshal
-                .Cast<byte, int>(images[i].RgbaPixels.AsSpan()).ToArray();
-        return frames;
     }
 
     /// <summary>
@@ -507,16 +464,11 @@ public class DepthEstimationService : IAsyncDisposable
             // once and reusing the GPU buffer removes both the copies and the repeat uploads.
             // GPU-resident images never go through BuildManagedFrames (they have no managed pixels): route them
             // through a pass-local cache, which hands out their own buffers.
-            using var localUploads = uploads == null && images.Take(n).Any(im => im.GpuRgba != null || im.Source != null)
-                ? new MultiViewUploadCache(_gpu) : null;
-            uploads ??= localUploads;
-            using var mv = uploads != null
-                ? await _pipe.EstimateMultiViewGpuAsync(
-                    await uploads.ViewsForAsync(images, n), widths, heights,
-                    outputWidth: outW, outputHeight: outH).ConfigureAwait(false)
-                : await _pipe.EstimateMultiViewGpuAsync(
-                    BuildManagedFrames(images, n), widths, heights,
-                    outputWidth: outW, outputHeight: outH).ConfigureAwait(false);
+            using var localUploads = uploads == null ? new MultiViewUploadCache(_gpu) : null;
+            uploads ??= localUploads!;
+            using var mv = await _pipe.EstimateMultiViewGpuAsync(
+                await uploads.ViewsForAsync(images, n), widths, heights,
+                outputWidth: outW, outputHeight: outH).ConfigureAwait(false);
 
             var result = new MultiViewDepthResult
             {

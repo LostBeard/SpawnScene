@@ -16,24 +16,13 @@ public partial class Studio
     /// </summary>
     async Task StashVideoPhotoAsync(string key, string imageName)
     {
-        if (!imageName.StartsWith(VideoFrameStore.Prefix, StringComparison.Ordinal)
-            || !VideoFrameStore.TryGet(imageName, out var jpeg)) return;
+        if (!imageName.StartsWith(VideoFrameStore.Prefix, StringComparison.Ordinal)) return;
+        using var blob = VideoFrameStore.Open(imageName);
+        if (blob == null) return;
         try
         {
-            using var blob = new Blob(new byte[][] { jpeg }, new BlobOptions { Type = "image/jpeg" });
             using var bitmap = await _js.CallAsync<Blob, ImageBitmap>("createImageBitmap", blob);
-            _js.Set("__phBitmap", bitmap);
-            await _js.CallVoidAsync("eval", @"
-                (function(){
-                  var b = window.__phBitmap;
-                  var c = document.getElementById('photodump');
-                  if (!c) { c = document.createElement('canvas'); c.id='photodump';
-                            c.style.position='fixed'; c.style.left='-99999px';
-                            document.body.appendChild(c); }
-                  c.width = b.width; c.height = b.height;
-                  c.getContext('2d').drawImage(b, 0, 0);
-                  window.__phBitmap = null;
-                })();");
+            DrawHarnessCanvas("photodump", bitmap);
             Console.WriteLine($"[Dataset] PHOTO-DUMP {key}");
         }
         catch (Exception ex)
@@ -202,21 +191,7 @@ public partial class Studio
                 px[i * 4 + 2] = (byte)MathF.Round(Math.Clamp(rgb[i * 3 + 2], 0f, 1f) * 255f);
                 px[i * 4 + 3] = 255;
             }
-            _js.Set("__trW", w);
-            _js.Set("__trH", h);
-            _js.Set("__trPx", px);
-            await _js.CallVoidAsync("eval", @"
-                (function(){
-                  var c = document.getElementById('trainerdump');
-                  if (!c) { c = document.createElement('canvas'); c.id='trainerdump';
-                            c.style.position='fixed'; c.style.left='-99999px';
-                            document.body.appendChild(c); }
-                  c.width = window.__trW; c.height = window.__trH;
-                  var ctx = c.getContext('2d');
-                  var img = ctx.createImageData(c.width, c.height);
-                  img.data.set(new Uint8ClampedArray(window.__trPx));
-                  ctx.putImageData(img, 0, 0);
-                })();");
+            PutHarnessCanvas("trainerdump", px, w, h);
             Console.WriteLine($"[Dataset] TRAINER-RENDER {key} {w}x{h}");
         }
         catch (Exception ex)

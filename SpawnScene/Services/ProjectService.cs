@@ -90,8 +90,12 @@ public class ProjectService
         Console.WriteLine($"[ProjectService] Deleted project {projectId}");
     }
 
-    /// <summary>Save a source image file to the project.</summary>
-    public async Task AddSourceAsync(string projectId, string fileName, byte[] data, int width, int height,
+    /// <summary>
+    /// Save a source image to the project, straight from a JS Blob (a picked File, a fetch body, a canvas JPEG) to OPFS: the bytes
+    /// never enter .NET (Rule 4). There is deliberately no byte[] overload - every import used to read the photo into the managed
+    /// heap only to wrap it in a new Blob here.
+    /// </summary>
+    public async Task AddSourceAsync(string projectId, string fileName, Blob data, int width, int height,
         RigCompletion.RigView? rig = null)
     {
         var project = (await ListProjectsAsync()).FirstOrDefault(p => p.Id == projectId);
@@ -101,12 +105,17 @@ public class ProjectService
         var projDir = await GetProjectDirAsync(root, projectId);
         using var sourcesDir = await projDir.GetDirectoryHandle("sources", create: true);
 
-        await WriteBinaryAsync(sourcesDir, fileName, data);
+        using (var fileHandle = await sourcesDir.GetFileHandle(fileName, create: true))
+        using (var writable = await fileHandle.CreateWritable())
+        {
+            await writable.Write(data);
+            await writable.Close();
+        }
 
         project.Sources.Add(new ProjectSource
         {
             FileName = fileName,
-            SizeBytes = data.Length,
+            SizeBytes = data.Size,
             Width = width,
             Height = height,
             RigFrame = rig?.FrameId,
@@ -159,39 +168,6 @@ public class ProjectService
         {
             return null;
         }
-    }
-
-    public async Task<byte[]?> GetSourceAsync(string projectId, string fileName)
-    {
-        try
-        {
-            var root = await GetRootDirAsync();
-            var projDir = await GetProjectDirAsync(root, projectId);
-            using var sourcesDir = await projDir.GetDirectoryHandle("sources");
-            return await ReadBinaryAsync(sourcesDir, fileName);
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    /// <summary>Save a generated scene's packed float data.</summary>
-    public async Task SaveSceneAsync(string projectId, ProjectScene scene, byte[] packedData)
-    {
-        var project = (await ListProjectsAsync()).FirstOrDefault(p => p.Id == projectId);
-        if (project == null) return;
-
-        var root = await GetRootDirAsync();
-        var projDir = await GetProjectDirAsync(root, projectId);
-        using var scenesDir = await projDir.GetDirectoryHandle("scenes", create: true);
-
-        await WriteBinaryAsync(scenesDir, $"{scene.Id}.bin", packedData);
-
-        scene.SizeBytes = packedData.Length;
-        project.Scenes.Add(scene);
-        project.ModifiedAt = DateTime.UtcNow;
-        await SaveIndexAsync();
     }
 
     /// <summary>
@@ -365,37 +341,6 @@ public class ProjectService
         }
     }
 
-    /// <summary>Read a scene's packed float data.</summary>
-    public async Task<byte[]?> GetSceneDataAsync(string projectId, string sceneId)
-    {
-        try
-        {
-            var root = await GetRootDirAsync();
-            var projDir = await GetProjectDirAsync(root, projectId);
-            using var scenesDir = await projDir.GetDirectoryHandle("scenes");
-            return await ReadBinaryAsync(scenesDir, $"{sceneId}.bin");
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    /// <summary>Save a scene thumbnail image (RGBA bytes already on the .NET heap — prefer the Uint8Array overload).</summary>
-    public async Task SaveSceneThumbnailAsync(string projectId, string sceneId, byte[] pngData)
-    {
-        try
-        {
-            var root = await GetRootDirAsync();
-            var projDir = await GetProjectDirAsync(root, projectId);
-            using var scenesDir = await projDir.GetDirectoryHandle("scenes", create: true);
-            await WriteBinaryAsync(scenesDir, $"{sceneId}.thumb", pngData);
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"[ProjectService] Error saving scene thumbnail: {ex.Message}");
-        }
-    }
 
     /// <summary>
     /// Save a scene thumbnail from a JS TypedArray (e.g. ImageData.Data) without
@@ -420,15 +365,15 @@ public class ProjectService
         }
     }
 
-    /// <summary>Load a scene thumbnail image.</summary>
-    public async Task<byte[]?> GetSceneThumbnailAsync(string projectId, string sceneId)
+    /// <summary>Load a scene thumbnail image as a JS Uint8Array (the caller disposes it): OPFS -> GPU texture, never .NET bytes.</summary>
+    public async Task<Uint8Array?> GetSceneThumbnailAsync(string projectId, string sceneId)
     {
         try
         {
             var root = await GetRootDirAsync();
             var projDir = await GetProjectDirAsync(root, projectId);
             using var scenesDir = await projDir.GetDirectoryHandle("scenes");
-            return await ReadBinaryAsync(scenesDir, $"{sceneId}.thumb");
+            return await ReadUint8ArrayAsync(scenesDir, $"{sceneId}.thumb");
         }
         catch
         {
@@ -555,15 +500,6 @@ public class ProjectService
         await writable.Close();
     }
 
-    private static async Task WriteBinaryAsync(FileSystemDirectoryHandle dir, string name, byte[] data)
-    {
-        using var fileHandle = await dir.GetFileHandle(name, create: true);
-        using var writable = await fileHandle.CreateWritable();
-        using var blob = new Blob(new byte[][] { data }, new BlobOptions { Type = "application/octet-stream" });
-        await writable.Write(blob);
-        await writable.Close();
-    }
-
     /// <summary>
     /// Write a JS <see cref="Uint8Array"/> straight to OPFS. The Uint8Array is passed by reference
     /// to <c>FileSystemWritableFileStream.write</c> — the bytes never cross into the .NET managed
@@ -591,15 +527,15 @@ public class ProjectService
         }
     }
 
-    private static async Task<byte[]?> ReadBinaryAsync(FileSystemDirectoryHandle dir, string name)
+    /// <summary>A file's bytes as a JS Uint8Array (the caller disposes it) - they stay in the browser (Rule 4).</summary>
+    private static async Task<Uint8Array?> ReadUint8ArrayAsync(FileSystemDirectoryHandle dir, string name)
     {
         try
         {
             using var fileHandle = await dir.GetFileHandle(name);
             using var file = await fileHandle.GetFile();
             using var arrayBuffer = await file.ArrayBuffer();
-            using var uint8 = new Uint8Array(arrayBuffer);
-            return uint8.ReadBytes();
+            return new Uint8Array(arrayBuffer);
         }
         catch
         {

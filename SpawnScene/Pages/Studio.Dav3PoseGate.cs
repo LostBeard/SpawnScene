@@ -163,22 +163,13 @@ public partial class Studio
         IReadOnlyList<(string url, string filename, CameraParams camera)> available, int[] pick)
     {
         var images = new List<ImportedImage>();
+        using var releaseImages = new ReleaseAllOnDispose(images);   // their device photos, when the gate run ends
         var gtScaled = new List<CameraParams>();
         foreach (int i in pick)
         {
             var (url, filename, gtCam) = available[i];
-            byte[] bytes = await _http.GetByteArrayAsync(url);
-            string mime = filename.EndsWith(".png", StringComparison.OrdinalIgnoreCase)
-                ? "image/png" : "image/jpeg";
-            using var blob = new Blob(new byte[][] { bytes }, new BlobOptions { Type = mime });
-            using var bitmap = await _js.CallAsync<Blob, ImageBitmap>("createImageBitmap", blob);
-            int w = (int)bitmap.Width, h = (int)bitmap.Height;
-            using var osc = new OffscreenCanvas(w, h);
-            using var ctx = osc.Get2DContext();
-            ctx.DrawImage(bitmap, 0, 0);
-            using var imageData = ctx.GetImageData(0, 0, w, h);
-            using var dataArray = imageData.Data;
-            var rgba = dataArray.ReadBytes();
+            using var blob = await FetchBlobAsync(url);   // photo -> GPU without .NET bytes (Studio.PhotoSource)
+            var (w, h) = await ImageSizeAsync(blob);
 
             // Upright only when the calibration frame has gravity (TempleRing). DrJohnson COLMAP
             // poses are already in the photograph's orientation; production keeps them that way
@@ -193,14 +184,12 @@ public partial class Studio
                 cam = cam.ScaledTo(w, h);
             bool upright = filename.StartsWith("templeR", StringComparison.OrdinalIgnoreCase);
             int turns = upright ? ImageOrientation.QuarterTurnsToUpright(cam) : 0;
-            if (turns != 0)
-            {
-                rgba = ImageOrientation.RotateRgba(rgba, w, h, turns);
-                cam = ImageOrientation.Rotate(cam, turns);
-                (w, h) = (cam.Width, cam.Height);
-            }
+            var (rgbaDev, dw, dh) = await DecodePhotoToDeviceAsync(blob, 0, turns);
+            if (turns != 0) cam = ImageOrientation.Rotate(cam, turns);
+            (w, h) = (cam.Width, cam.Height);
+            if ((dw, dh) != (w, h)) throw new InvalidOperationException($"{filename}: turned decode {dw}x{dh} but camera {w}x{h}");
             gtScaled.Add(cam);
-            images.Add(new ImportedImage { FileName = filename, Width = w, Height = h, RgbaPixels = rgba });
+            images.Add(new ImportedImage { FileName = filename, Width = w, Height = h, GpuRgba = rgbaDev });
         }
 
         using var mv = await _depthService.EstimateDepthMultiViewAsync(images, maxViews: pick.Length);

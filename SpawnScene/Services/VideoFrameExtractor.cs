@@ -1,4 +1,7 @@
 using System.Collections.Concurrent;
+using ILGPU;
+using ILGPU.Runtime;
+using SpawnDev.ILGPU;
 using SpawnDev.SpawnJS;
 using SpawnDev.SpawnJS.JSObjects;
 
@@ -8,34 +11,41 @@ namespace SpawnScene.Services;
 /// Frames from a video, chosen for reconstruction: <c>count</c> evenly spaced slots across the clip, and in each
 /// slot the SHARPEST of a few candidate frames (variance of the Laplacian on luma), so a handheld pan's motion-
 /// blurred frames are skipped rather than trained on. Decoding is the browser's (&lt;video&gt; seek + canvas), so
-/// any codec the browser plays works; each chosen frame is JPEG-encoded and handed over as bytes, after which a
-/// video is just a set of photographs to the rest of the pipeline.
+/// any codec the browser plays works; each chosen frame is JPEG-encoded by the canvas and handed over as a JS Blob,
+/// after which a video is just a set of photographs to the rest of the pipeline.
+///
+/// No script and no frame bytes in .NET (2026-11-28; it used to eval a JS block that did all of this and return every
+/// frame's JPEG as a managed byte[]): the element and canvases are driven through SpawnJS, the sharpness score is two small
+/// ILGPU kernels over the frame on the GPU (only three floats come back), and the JPEGs stay Blobs.
 /// </summary>
 public sealed class VideoFrameExtractor
 {
     readonly SpawnJSRuntime _js;
-    bool _installed;
+    readonly GpuService _gpu;
+    Action<Index1D, ArrayView1D<int, Stride1D.Dense>, ArrayView1D<float, Stride1D.Dense>, int, int>? _rows;
+    Action<Index1D, ArrayView1D<float, Stride1D.Dense>, ArrayView1D<float, Stride1D.Dense>, int>? _total;
 
-    public VideoFrameExtractor(SpawnJSRuntime js) => _js = js;
+    public VideoFrameExtractor(SpawnJSRuntime js, GpuService gpu) { _js = js; _gpu = gpu; }
 
-    /// <summary>One chosen frame: a file-like name, JPEG bytes, size, its time in the clip, and its sharpness score.</summary>
-    public sealed record Frame(string Name, byte[] Jpeg, int Width, int Height, double TimeSeconds, double Sharpness);
+    /// <summary>One chosen frame: a file-like name, the JPEG as a JS Blob (never .NET bytes; the receiver owns and disposes it), size,
+    /// its time in the clip, and its sharpness score.</summary>
+    public sealed record Frame(string Name, Blob Jpeg, int Width, int Height, double TimeSeconds, double Sharpness);
 
     /// <summary>
     /// An object URL for a file the user picked (by name, from any file input on the page), so a video is decoded
     /// straight from the browser's File - never copied into .NET memory. Empty when no such file is picked.
     /// Revoke it with <see cref="RevokeAsync"/>.
     /// </summary>
-    public async Task<string> UrlForPickedFileAsync(string fileName)
+    public Task<string> UrlForPickedFileAsync(string fileName)
     {
-        await InstallAsync();
-        return await _js.CallAsync<string, string>("__svfPickedUrl", fileName);
+        using var file = PickedFiles.Find(_js, fileName);
+        return Task.FromResult(file == null ? "" : URL.CreateObjectURL(file));
     }
 
-    public async Task RevokeAsync(string url)
+    public Task RevokeAsync(string url)
     {
-        await InstallAsync();
-        await _js.CallVoidAsync("__svfRevoke", url);
+        try { URL.RevokeObjectURL(url); } catch { }
+        return Task.CompletedTask;
     }
 
     /// <summary>
@@ -46,140 +56,183 @@ public sealed class VideoFrameExtractor
     public async Task<List<Frame>> ExtractAsync(string url, int count, int candidatesPerSlot = 3,
         int maxDimension = 1600, Action<int, int>? progress = null)
     {
-        await InstallAsync();
-        int n = await _js.CallAsync<string, int, int, int, int>("__svfExtract", url, Math.Max(1, count),
-            Math.Max(1, candidatesPerSlot), Math.Max(64, maxDimension));
-        var frames = new List<Frame>(n);
-        for (int i = 0; i < n; i++)
+        count = Math.Max(1, count);
+        candidatesPerSlot = Math.Max(1, candidatesPerSlot);
+        maxDimension = Math.Max(64, maxDimension);
+        if (!_gpu.IsInitialized) await _gpu.InitializeAsync();
+        var accel = _gpu.WebGPUAccelerator;
+
+        using var document = _js.Get<Document>("document");
+        using var video = document.CreateElement<HTMLVideoElement>("video");
+        video.Muted = true; video.PlaysInline = true; video.Preload = "auto"; video.CrossOrigin = "anonymous";
+        // In the document, not detached: Chrome does not present seeked frames for a detached, paused element - every
+        // drawImage returned the first frame (MEASURED: 126 identical frames from truck.mp4).
+        using (var style = video.Style)
+            foreach (var (k, v) in new[] { ("position", "fixed"), ("left", "0"), ("top", "0"), ("width", "2px"), ("height", "2px"),
+                         ("opacity", "0.01"), ("pointer-events", "none"), ("z-index", "-1") })
+                style.SetProperty(k, v);
+        using (var body = document.Body!) body.AppendChild(video);
+
+        // Seek within a blob, not the network: a server without HTTP Range support makes the element unseekable and every
+        // seek snaps back to 0 (MEASURED: currentTime stayed 0.000 after seeking to 6.05 s on the dev server). A picked file
+        // is already a blob: URL; anything else is fetched once into one (the browser holds the bytes).
+        string? ownUrl = null;
+        var frames = new List<Frame>(count);
+        try
         {
-            using var bytes = await _js.CallAsync<int, Uint8Array>("__svfBytes", i);
-            double t = await _js.CallAsync<int, double>("__svfTime", i);
-            double s = await _js.CallAsync<int, double>("__svfSharpness", i);
-            int fw = await _js.CallAsync<int, int>("__svfWidth", i);
-            int fh = await _js.CallAsync<int, int>("__svfHeight", i);
-            frames.Add(new Frame($"frame_{i + 1:D4}.jpg", bytes.ReadBytes(), fw, fh, t, s));
-            progress?.Invoke(i + 1, n);
+            if (!url.StartsWith("blob:", StringComparison.Ordinal))
+            {
+                using var response = await _js.Fetch(url);
+                if (!response.Ok) throw new InvalidOperationException($"video fetch failed: {response.Status} {url}");
+                using var whole = await response.Blob();
+                ownUrl = URL.CreateObjectURL(whole);
+            }
+            await WhenAsync(video, loaded: true, () => video.Src = ownUrl ?? url, url);
+
+            double dur = video.Duration ?? 0;
+            int W = video.VideoWidth, H = video.VideoHeight;
+            if (!(dur > 0) || !(W > 0)) throw new InvalidOperationException($"video has no duration or size: {url}");
+            double s = Math.Min(1.0, maxDimension / (double)Math.Max(W, H));
+            int w = Math.Max(2, (int)Math.Round(W * s)), h = Math.Max(2, (int)Math.Round(H * s));
+            using var canvas = new OffscreenCanvas(w, h);
+            using var ctx = canvas.Get2DContext();
+            // Sharpness is judged at <= 480 px on the long side: cheap, and blur shows at any scale.
+            double ss = Math.Min(1.0, 480.0 / Math.Max(w, h));
+            int sw = Math.Max(8, (int)Math.Round(w * ss)), sh = Math.Max(8, (int)Math.Round(h * ss));
+            using var small = new OffscreenCanvas(sw, sh);
+            using var sctx = small.Get2DContext(new CanvasRenderingContext2DSettings { WillReadFrequently = true });
+            // One region per candidate, so a slot's candidates are scored back to back and read back ONCE (was: a readback per
+            // candidate plus a re-score of the winner - four GPU round trips a slot).
+            int cand = candidatesPerSlot;
+            using var smallRgba = accel.Allocate1D<int>((long)sw * sh * cand);
+            using var partial = accel.Allocate1D<float>((long)sh * 3 * cand);
+            using var stats = accel.Allocate1D<float>(3L * cand);
+
+            const double eps = 1e-3;
+            var signatures = new List<(float, float, float)>(count);
+            for (int k = 0; k < count; k++)
+            {
+                double t0 = dur * k / count, t1 = dur * (k + 1) / count;
+                var times = new double[cand];
+                for (int j = 0; j < cand; j++)
+                {
+                    double t = times[j] = Math.Min(dur - eps, t0 + (t1 - t0) * (j + 0.5) / cand);
+                    await SeekAsync(video, t);
+                    if (t > 0.5 && video.CurrentTime < t * 0.5)
+                        throw new InvalidOperationException($"video is not seekable here (asked for {t:F2} s, got {video.CurrentTime:F2} s)");
+                    sctx.DrawImage(video, 0, 0, sw, sh);
+                    Score(accel, sctx, sw, sh, j, smallRgba, partial, stats);
+                }
+                // CPU transfer: three sums per candidate (Laplacian, Laplacian^2, luma) - the only thing that leaves the GPU.
+                var r = await stats.View.CopyToHostAsync();
+                double n = Math.Max(1.0, (double)(sw - 2) * (sh - 2));
+                int best = 0; double bestS = -1;
+                for (int j = 0; j < cand; j++)
+                {
+                    double m = r[3 * j] / n, sc = r[3 * j + 1] / n - m * m;
+                    if (sc > bestS) { bestS = sc; best = j; }
+                }
+                double bestT = times[best];
+                // The winner's own sums identify the frame for the "decoder is not seeking" check below.
+                signatures.Add((r[3 * best], r[3 * best + 1], r[3 * best + 2]));
+                if (best != cand - 1) await SeekAsync(video, bestT);   // the last candidate is already on screen
+                ctx.DrawImage(video, 0, 0, w, h);
+                var jpeg = await canvas.ConvertToBlob(new ConvertToBlobOptions { Type = "image/jpeg", Quality = 0.95f });
+                frames.Add(new Frame($"frame_{k + 1:D4}.jpg", jpeg, w, h, bestT, bestS));
+                progress?.Invoke(k + 1, count);
+            }
+
+            // Identical consecutive frames mean the decoder was not actually seeking - fail loudly rather than hand the
+            // pipeline one picture 126 times (every pair matches completely and SfM runs out of memory).
+            int same = 0;
+            for (int i = 1; i < signatures.Count; i++) if (signatures[i] == signatures[i - 1]) same++;
+            if (frames.Count > 2 && same > frames.Count / 2)
+                throw new InvalidOperationException($"video frame extraction returned the same picture {same + 1} times - seeking did not update the frame");
+            return frames;
         }
-        await _js.CallVoidAsync("__svfClear");
-        return frames;
+        catch
+        {
+            foreach (var f in frames) f.Jpeg.Dispose();
+            throw;
+        }
+        finally
+        {
+            video.Src = null;
+            video.Load();
+            video.Remove();
+            if (ownUrl != null) URL.RevokeObjectURL(ownUrl);
+        }
     }
 
-    async Task InstallAsync()
+    /// <summary>Seek and wait for 'seeked'. MEASURED in this Chrome: the element already shows the sought frame then (waiting for
+    /// requestVideoFrameCallback cost ~0.75 s a seek - it never fires for a frame already presented).</summary>
+    static Task SeekAsync(HTMLVideoElement video, double t) => WhenAsync(video, loaded: false, () => video.CurrentTime = t, "");
+
+    /// <summary>Run <paramref name="start"/> and wait for 'loadeddata' (or 'error') / 'seeked'.</summary>
+    static async Task WhenAsync(HTMLVideoElement video, bool loaded, Action start, string url)
     {
-        if (_installed) return;
-        await _js.CallVoidAsync("eval", Script);
-        _installed = true;
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Ok(Event e) => done.TrySetResult();
+        void Fail(Event e) => done.TrySetException(new InvalidOperationException($"video failed to load: {url}"));
+        if (loaded) { video.OnLoadedData += Ok; video.OnError += Fail; } else video.OnSeeked += Ok;
+        try
+        {
+            start();
+            await done.Task;
+        }
+        finally
+        {
+            if (loaded) { video.OnLoadedData -= Ok; video.OnError -= Fail; } else video.OnSeeked -= Ok;
+        }
     }
 
-    const string Script = @"
-window.__spawnVideoFrames = (function () {
-  let frames = [];
-  function sharpness(img, w, h) {
-    // Variance of the 4-neighbour Laplacian on luma: high for crisp detail, low for motion blur.
-    const d = img.data, y = new Float32Array(w * h);
-    for (let i = 0, p = 0; i < w * h; i++, p += 4) y[i] = 0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2];
-    let sum = 0, sum2 = 0, n = 0;
-    for (let r = 1; r < h - 1; r++) for (let c = 1; c < w - 1; c++) {
-      const i = r * w + c;
-      const l = y[i - 1] + y[i + 1] + y[i - w] + y[i + w] - 4 * y[i];
-      sum += l; sum2 += l * l; n++;
+    /// <summary>
+    /// Queue the sharpness sums of the small frame on <paramref name="sctx"/> into candidate slot <paramref name="j"/>: variance of the
+    /// 4-neighbour Laplacian of its luma (0.299 r + 0.587 g + 0.114 b on 0..255, interior pixels) - high for crisp detail, low for motion
+    /// blur. The frame goes canvas -> GPU from JS (no .NET bytes); nothing is read back here (the caller reads a slot's sums once).
+    /// </summary>
+    void Score(Accelerator accel, CanvasRenderingContext2D sctx, int sw, int sh, int j,
+        MemoryBuffer1D<int, Stride1D.Dense> rgba, MemoryBuffer1D<float, Stride1D.Dense> partial, MemoryBuffer1D<float, Stride1D.Dense> stats)
+    {
+        long px = (long)sw * sh;
+        var region = rgba.View.SubView(j * px, px);
+        // JS -> GPU into this candidate's region (SpawnDev.ILGPU CopyFromJS: no .NET crossing; byte offset into the buffer).
+        var browserBuffer = rgba.Buffer as IBrowserMemoryBuffer
+            ?? throw new InvalidOperationException("the sharpness buffer is not a browser GPU buffer");
+        using (var image = sctx.GetImageData(0, 0, sw, sh))
+        using (var pixels = image.Data)
+            browserBuffer.CopyFromJS(pixels, j * px * sizeof(int));
+        _rows ??= accel.LoadAutoGroupedStreamKernel<Index1D, ArrayView1D<int, Stride1D.Dense>, ArrayView1D<float, Stride1D.Dense>, int, int>(RowSumsKernel);
+        _total ??= accel.LoadAutoGroupedStreamKernel<Index1D, ArrayView1D<float, Stride1D.Dense>, ArrayView1D<float, Stride1D.Dense>, int>(TotalKernel);
+        var rows = partial.View.SubView(j * 3L * sh, 3L * sh);
+        _rows(sh, region, rows, sw, sh);
+        _total(1, rows, stats.View.SubView(3L * j, 3), sh);
     }
-    const m = sum / Math.max(1, n);
-    return sum2 / Math.max(1, n) - m * m;
-  }
-  function seek(v, t) {
-    // Draw straight after 'seeked': MEASURED in this Chrome, the element already shows the sought frame then.
-    // (Waiting for requestVideoFrameCallback cost ~0.75 s a seek - it never fires for a frame already presented.)
-    return new Promise(res => {
-      v.addEventListener('seeked', () => res(), { once: true });
-      v.currentTime = t;
-    });
-  }
-  function signature(ctx, w, h) {
-    const d = ctx.getImageData(0, 0, w, h).data;
-    let a = 0;
-    for (let i = 0; i < d.length; i += 16) a = (a * 31 + d[i]) >>> 0;
-    return a;
-  }
-  async function extract(url, count, candidates, maxDim) {
-    frames = [];
-    const v = document.createElement('video');
-    v.muted = true; v.playsInline = true; v.preload = 'auto'; v.crossOrigin = 'anonymous';
-    // In the document, not detached: Chrome does not present seeked frames for a detached, paused element -
-    // every drawImage returned the first frame (MEASURED: 126 identical frames from truck.mp4).
-    v.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.01;pointer-events:none;z-index:-1';
-    document.body.appendChild(v);
-    // Seek within a blob, not the network: a server without HTTP Range support makes the element unseekable and
-    // every seek snaps back to 0 (MEASURED: currentTime stayed 0.000 after seeking to 6.05 s on the dev server).
-    // A picked file is already a blob: URL; anything else is fetched once into one.
-    let blobUrl = null;
-    if (!url.startsWith('blob:')) {
-      const resp = await fetch(url);
-      if (!resp.ok) throw new Error('video fetch failed: ' + resp.status + ' ' + url);
-      blobUrl = URL.createObjectURL(await resp.blob());
+
+    static float Luma(int p) => 0.299f * (p & 0xFF) + 0.587f * ((p >> 8) & 0xFF) + 0.114f * ((p >> 16) & 0xFF);
+
+    /// <summary>One thread per row: that row's Laplacian sum and sum of squares (interior rows and columns) and its luma sum.</summary>
+    static void RowSumsKernel(Index1D r, ArrayView1D<int, Stride1D.Dense> rgba, ArrayView1D<float, Stride1D.Dense> partial, int w, int h)
+    {
+        float sum = 0, sum2 = 0, luma = 0;
+        int row = r * w;
+        for (int c = 0; c < w; c++) luma += Luma(rgba[row + c]);
+        if (r > 0 && r < h - 1)
+            for (int c = 1; c < w - 1; c++)
+            {
+                int i = row + c;
+                float l = Luma(rgba[i - 1]) + Luma(rgba[i + 1]) + Luma(rgba[i - w]) + Luma(rgba[i + w]) - 4f * Luma(rgba[i]);
+                sum += l; sum2 += l * l;
+            }
+        partial[r * 3] = sum; partial[r * 3 + 1] = sum2; partial[r * 3 + 2] = luma;
     }
-    v.src = blobUrl || url;
-    await new Promise((res, rej) => {
-      v.addEventListener('loadeddata', res, { once: true });
-      v.addEventListener('error', () => rej(new Error('video failed to load: ' + url)), { once: true });
-    });
-    const dur = v.duration, W = v.videoWidth, H = v.videoHeight;
-    if (!(dur > 0) || !(W > 0)) throw new Error('video has no duration or size: ' + url);
-    const s = Math.min(1, maxDim / Math.max(W, H));
-    const w = Math.max(2, Math.round(W * s)), h = Math.max(2, Math.round(H * s));
-    const canvas = new OffscreenCanvas(w, h);
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    // Sharpness is judged at <= 480 px on the long side: cheap, and blur shows at any scale.
-    const ss = Math.min(1, 480 / Math.max(w, h));
-    const sw = Math.max(8, Math.round(w * ss)), sh = Math.max(8, Math.round(h * ss));
-    const small = new OffscreenCanvas(sw, sh);
-    const sctx = small.getContext('2d', { willReadFrequently: true });
-    const eps = 1e-3;
-    for (let k = 0; k < count; k++) {
-      const t0 = dur * k / count, t1 = dur * (k + 1) / count;
-      let bestT = (t0 + t1) / 2, bestS = -1;
-      for (let j = 0; j < candidates; j++) {
-        const t = Math.min(dur - eps, t0 + (t1 - t0) * (j + 0.5) / candidates);
-        await seek(v, t);
-        if (t > 0.5 && v.currentTime < t * 0.5)
-          throw new Error('video is not seekable here (asked for ' + t.toFixed(2) + ' s, got ' + v.currentTime.toFixed(2) + ' s)');
-        sctx.drawImage(v, 0, 0, sw, sh);
-        const sc = sharpness(sctx.getImageData(0, 0, sw, sh), sw, sh);
-        if (sc > bestS) { bestS = sc; bestT = t; }
-      }
-      await seek(v, bestT);
-      ctx.drawImage(v, 0, 0, w, h);
-      sctx.drawImage(v, 0, 0, sw, sh);
-      const blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.95 });
-      const sig = signature(sctx, sw, sh);
-      frames.push({ t: bestT, s: bestS, w: w, h: h, sig: sig, bytes: new Uint8Array(await blob.arrayBuffer()) });
+
+    static void TotalKernel(Index1D i, ArrayView1D<float, Stride1D.Dense> partial, ArrayView1D<float, Stride1D.Dense> stats, int h)
+    {
+        float a = 0, b = 0, c = 0;
+        for (int r = 0; r < h; r++) { a += partial[r * 3]; b += partial[r * 3 + 1]; c += partial[r * 3 + 2]; }
+        stats[0] = a; stats[1] = b; stats[2] = c;
     }
-    v.removeAttribute('src'); v.load(); v.remove();
-    if (blobUrl) URL.revokeObjectURL(blobUrl);
-    // Identical consecutive frames mean the decoder was not actually seeking - fail loudly rather than hand the
-    // pipeline one picture 126 times (every pair matches completely and SfM runs out of memory).
-    let same = 0;
-    for (let i = 1; i < frames.length; i++) if (frames[i].sig === frames[i - 1].sig) same++;
-    if (frames.length > 2 && same > frames.length / 2)
-      throw new Error('video frame extraction returned the same picture ' + (same + 1) + ' times - seeking did not update the frame');
-    return frames.length;
-  }
-  window.__svfExtract = extract;
-  window.__svfBytes = i => frames[i].bytes;
-  window.__svfTime = i => frames[i].t;
-  window.__svfSharpness = i => frames[i].s;
-  window.__svfClear = () => { frames = []; };
-  window.__svfWidth = i => frames[i].w;
-  window.__svfHeight = i => frames[i].h;
-  window.__svfPickedUrl = name => {
-    for (const inp of document.querySelectorAll('input[type=file]'))
-      for (const f of (inp.files || [])) if (f.name === name) return URL.createObjectURL(f);
-    return '';
-  };
-  window.__svfRevoke = url => { try { URL.revokeObjectURL(url); } catch (e) { } };
-  return true;
-})();
-";
 }
 
 /// <summary>
@@ -190,16 +243,24 @@ window.__spawnVideoFrames = (function () {
 public static class VideoFrameStore
 {
     public const string Prefix = "video-frame:";
-    static readonly ConcurrentDictionary<string, byte[]> Frames = new();
+    // JS Blobs (the canvas JPEGs), never .NET bytes (Rule 4).
+    static readonly ConcurrentDictionary<string, Blob> Frames = new();
 
-    public static string Put(string name, byte[] jpeg)
+    /// <summary>Takes ownership of <paramref name="jpeg"/> (disposed by <see cref="Clear"/>).</summary>
+    public static string Put(string name, Blob jpeg)
     {
         string key = Prefix + name;
+        if (Frames.TryGetValue(key, out var old)) old.Dispose();
         Frames[key] = jpeg;
         return key;
     }
 
-    public static bool TryGet(string key, out byte[] jpeg) => Frames.TryGetValue(key, out jpeg!);
+    /// <summary>A new Blob over the stored frame (Slice: the same browser data, no copy) that the caller disposes; null if absent.</summary>
+    public static Blob? Open(string key) => Frames.TryGetValue(key, out var b) ? b.Slice(0, b.Size, "image/jpeg") : null;
 
-    public static void Clear() => Frames.Clear();
+    public static void Clear()
+    {
+        foreach (var b in Frames.Values) b.Dispose();
+        Frames.Clear();
+    }
 }

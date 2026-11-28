@@ -48,7 +48,7 @@ public class DepthFusionInitTests
     {
         var cams = new CameraParams?[] { Cam(0f), Cam(0.5f) };
         var depths = new DepthFusionInit.DepthMap?[] { new(d0, W, H), new(d1, W, H) };
-        var r = await DepthFusionInit.FuseAsync(a, cams, depths, new[] { 0, 1 }, PlanePoints(), null, stride, 0.03f, 1f,
+        var r = await DepthFusionInit.FuseAsync(a, cams, depths, new[] { 0, 1 }, PlanePoints(), stride, 0.03f, 1f,
             keepUncontradicted: keepUncontradicted);
         Assert.That(r, Is.Not.Null, "both views should scale to the SfM points");
         var (buf, n, report) = r!.Value;
@@ -208,7 +208,7 @@ public class DepthFusionInitTests
         var cams = new CameraParams?[] { Cam(0f), Cam(0.5f) };
         var depths = new DepthFusionInit.DepthMap?[] { new(d0, W, H), new(d1, W, H) };
         DepthFusionInit.DepthTargets? kept = null;
-        var r = await DepthFusionInit.FuseAsync(a, cams, depths, new[] { 0, 1 }, PlanePoints(), null, 4, 0.03f, 1f,
+        var r = await DepthFusionInit.FuseAsync(a, cams, depths, new[] { 0, 1 }, PlanePoints(), 4, 0.03f, 1f,
             keepTargets: t => kept = t, targetLongSide: 16);
         Assert.That(r, Is.Not.Null);
         r!.Value.Packed.Dispose();

@@ -96,12 +96,6 @@ public class ImportedImage
     public int Width { get; set; }
     public int Height { get; set; }
 
-    /// <summary>Grayscale pixel data (for feature detection).</summary>
-    public byte[] GrayPixels { get; set; } = [];
-
-    /// <summary>RGBA pixel data in MANAGED memory - legacy / CPU paths only. Empty for a GPU-resident import
-    /// (<see cref="GpuRgba"/>), which is the only kind the project flow creates.</summary>
-    public byte[] RgbaPixels { get; set; } = [];
 
     /// <summary>
     /// The photo on the device: packed RGBA (R low byte), <see cref="Width"/> x <see cref="Height"/> ints, straight

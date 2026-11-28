@@ -95,158 +95,6 @@ public class ImageImportService : IDisposable
     public int TotalImages { get; private set; }
 
     /// <summary>
-    /// Import images from browser file input.
-    /// Reads pixel data, converts to grayscale, detects features.
-    /// Yields control to UI between each image to prevent freezing.
-    /// </summary>
-    public async Task ImportImagesAsync(IReadOnlyList<IBrowserFile> files)
-    {
-        IsProcessing = true;
-        Progress = 0;
-        TotalImages = files.Count;
-        CurrentImageIndex = 0;
-        NotifyChanged();
-
-        // Ensure GPU is initialized before matching
-        if (!_gpu.IsInitialized)
-        {
-            Status = "Initializing GPU...";
-            NotifyChanged();
-            await Task.Yield();
-            try
-            {
-                await _gpu.InitializeAsync();
-                Console.WriteLine($"[Import] GPU initialized: {_gpu.DeviceName}");
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"[Import] GPU init failed, will use CPU: {ex.Message}");
-            }
-        }
-
-        bool failed = false;
-        try
-        {
-            int imageCount = files.Count;
-
-            for (int fi = 0; fi < imageCount; fi++)
-            {
-                var file = files[fi];
-                if (!file.ContentType.StartsWith("image/")) continue;
-
-                CurrentImageIndex = fi + 1;
-                Progress = (float)fi / imageCount;
-
-                // --- Step 1: Read file bytes ---
-                Status = $"Reading {file.Name} ({fi + 1}/{imageCount})...";
-                NotifyChanged();
-                await Task.Yield(); // Let UI update
-
-                const long maxSize = 50 * 1024 * 1024;
-                byte[] bytes;
-                try
-                {
-                    using var stream = file.OpenReadStream(maxAllowedSize: maxSize);
-                    using var ms = new MemoryStream();
-                    await stream.CopyToAsync(ms);
-                    bytes = ms.ToArray();
-                }
-                catch (Exception ex)
-                {
-                    Console.WriteLine($"[Import] Failed to read {file.Name}: {ex.Message}");
-                    continue;
-                }
-
-                // --- Step 2: Decode image ---
-                Status = $"Decoding {file.Name} ({fi + 1}/{imageCount})...";
-                NotifyChanged();
-
-                var result = await DecodeImageAsync(bytes, file.ContentType);
-                if (result == null) continue;
-
-                var (rgba, imgWidth, imgHeight) = result.Value;
-
-                // For large images, downsample for feature detection (performance)
-                byte[] grayPixels;
-                int featureWidth = imgWidth, featureHeight = imgHeight;
-
-                if (imgWidth > 1024 || imgHeight > 1024)
-                {
-                    // Downsample for feature detection only (keep full RGBA for viewing)
-                    float ds = 1024f / Math.Max(imgWidth, imgHeight);
-                    featureWidth = (int)(imgWidth * ds);
-                    featureHeight = (int)(imgHeight * ds);
-                    grayPixels = DownsampleGrayscale(rgba, imgWidth, imgHeight, featureWidth, featureHeight);
-                }
-                else
-                {
-                    grayPixels = RgbaToGrayscale(rgba, imgWidth, imgHeight);
-                }
-
-                var imported = new ImportedImage
-                {
-                    FileName = file.Name,
-                    Width = imgWidth,
-                    Height = imgHeight,
-                    RgbaPixels = rgba,
-                    GrayPixels = grayPixels,
-                    FeatureWidth = featureWidth,
-                    FeatureHeight = featureHeight,
-                };
-
-                // --- Step 3: Feature detection (CPU-heavy, yield before and after) ---
-                Status = $"Detecting features in {file.Name} ({fi + 1}/{imageCount})...";
-                NotifyChanged();
-                await Task.Yield(); // Critical: let UI render before CPU work
-
-                imported.Features = UseLearnedFeatures
-                    ? await DetectLearnedFromManagedAsync(imported)
-                    : _detector.Detect(imported.GrayPixels, featureWidth, featureHeight);
-
-                // Scale feature coordinates back to full image resolution
-                if (featureWidth != imgWidth)
-                {
-                    float scaleBackX = (float)imgWidth / featureWidth;
-                    float scaleBackY = (float)imgHeight / featureHeight;
-                    foreach (var feat in imported.Features)
-                    {
-                        feat.X *= scaleBackX;
-                        feat.Y *= scaleBackY;
-                    }
-                }
-
-                Console.WriteLine($"[Import] {file.Name}: {imported.Features.Count} features ({featureWidth}×{featureHeight})");
-                _images.Add(imported);
-
-                Progress = (float)(fi + 1) / imageCount;
-                NotifyChanged();
-                await Task.Yield(); // Let UI show the new image
-            }
-
-            // --- Step 4: Match features across pairs (yield between pairs) ---
-            if (_images.Count >= 2)
-            {
-                if (!SkipPairMatching) await MatchAllPairsAsync();
-            }
-
-            Progress = 1.0f;
-        }
-        catch (Exception ex)
-        {
-            failed = true;
-            Status = $"Import error: {ex.Message}";
-            Console.WriteLine($"[Import] Error: {ex}");
-        }
-        finally
-        {
-            IsProcessing = false;
-            // Only a finished import gets the summary; overwriting the error left the user reading "0 pairs matched".
-            if (!failed) Status = $"{_images.Count} images imported, {_pairs.Count} pairs matched";
-            NotifyChanged();
-        }
-    }
-
-    /// <summary>
     /// Features for a GPU-resident / Source-backed photo, entirely on the device: decode if needed, grayscale, FAST,
     /// NMS, smoothing, BRIEF (GpuFeatureDetector) and one colour per feature. Only the per-cell winners, the descriptors
     /// and the colours come back. A Source-backed device copy is released afterwards (it can be re-decoded).
@@ -398,20 +246,6 @@ public class ImageImportService : IDisposable
     }
 
     /// <summary>
-    /// Learned features for a legacy MANAGED image (file picker / byte arrays: its pixels are on the host already).
-    /// At feature resolution, like <see cref="FeatureDetector.Detect"/>.
-    /// </summary>
-    private async Task<List<ImageFeature>> DetectLearnedFromManagedAsync(ImportedImage img)
-    {
-        var accel = _gpu.WebGPUAccelerator;
-        // CPU transfer: the decoded photo, uploaded once for the extractor (this path's pixels only exist on the host).
-        using var rgba = accel.Allocate1D(System.Runtime.InteropServices.MemoryMarshal.Cast<byte, int>(img.RgbaPixels).ToArray());
-        var features = await _learned.ExtractAsync(img, rgba, img.Width, img.Height, img.FeatureWidth, img.FeatureHeight);
-        await accel.SynchronizeAsync();
-        return features;
-    }
-
-    /// <summary>
     /// Import pre-loaded images (from OPFS or byte arrays). Detects features and matches pairs.
     /// Used by the multi-view pipeline where images are already decoded.
     /// </summary>
@@ -441,9 +275,10 @@ public class ImageImportService : IDisposable
                 CurrentImageIndex = i + 1;
                 Progress = (float)i / images.Count;
 
-                // Ensure grayscale + features exist
-                bool onDevice = img.GpuRgba != null || img.Source != null;
-                if ((img.Features == null || img.Features.Count == 0) && (img.GrayPixels == null || img.GrayPixels.Length == 0))
+                // Every photo is on the device or decodable onto it (Rule 4: there is no managed photo path any more).
+                if (img.GpuRgba == null && img.Source == null)
+                    throw new InvalidOperationException($"{img.FileName}: no device photo (GpuRgba) and no Source to decode one from");
+                if ((img.Features == null || img.Features.Count == 0) && img.FeatureWidth == 0)
                 {
                     int featureWidth = img.Width, featureHeight = img.Height;
                     if (img.Width > 1024 || img.Height > 1024)
@@ -452,13 +287,7 @@ public class ImageImportService : IDisposable
                         featureWidth = (int)(img.Width * ds);
                         featureHeight = (int)(img.Height * ds);
                     }
-                    // A GPU-resident photo never produces a host grayscale frame: GpuFeatureDetector works on the
-                    // device (below). The managed path keeps its CPU grayscale.
-                    if (onDevice) { }
-                    else if (featureWidth != img.Width)
-                        img.GrayPixels = DownsampleGrayscale(img.RgbaPixels, img.Width, img.Height, featureWidth, featureHeight);
-                    else
-                        img.GrayPixels = RgbaToGrayscale(img.RgbaPixels, img.Width, img.Height);
+                    // Detection runs on the device (GpuFeatureDetector / the learned extractor), never on a host grayscale.
                     img.FeatureWidth = featureWidth;
                     img.FeatureHeight = featureHeight;
                 }
@@ -469,14 +298,7 @@ public class ImageImportService : IDisposable
                     NotifyChanged();
                     await Task.Yield();
 
-                    if (onDevice)
-                        img.Features = await DetectOnDeviceAsync(img);
-                    else if (UseLearnedFeatures)
-                        img.Features = await DetectLearnedFromManagedAsync(img);
-                    else
-                        img.Features = _detector.Detect(img.GrayPixels ?? throw new InvalidOperationException(
-                            $"{img.FileName}: no grayscale frame for the managed detector (set above for every photo not on the device)"),
-                            img.FeatureWidth, img.FeatureHeight);
+                    img.Features = await DetectOnDeviceAsync(img);   // colours sampled on the device too
 
                     // Scale feature coordinates back to full image resolution
                     if (img.FeatureWidth != img.Width)
@@ -489,9 +311,6 @@ public class ImageImportService : IDisposable
                             feat.Y *= scaleBackY;
                         }
                     }
-                    // Colour each feature now, while the photo is at hand, so nothing later needs the pixels on the host.
-                    if (!onDevice)
-                        GpuImageOps.SampleFeatureColours(img.RgbaPixels, img.Width, img.Height, img.Features);
                     Console.WriteLine($"[Import] {img.FileName}: {img.Features.Count} features");
                 }
 
@@ -570,96 +389,6 @@ public class ImageImportService : IDisposable
                     "IMG_20260223_133612910_HDR.jpg", "IMG_20260223_133616395.jpg",
                     "IMG_20260223_133618729.jpg"
                 };
-
-    /// <summary>Decode an image at most <see cref="MaxImportDimension"/> on its longest edge (resized in the canvas,
-    /// so the full-size bitmap never becomes a managed array). Every multi-image path must decode through this.</summary>
-    internal async Task<(byte[] rgba, int width, int height)?> DecodeImageAsync(byte[] bytes, string mimeType)
-    {
-        try
-        {
-            // Create a Blob from the raw bytes (SpawnDev.SpawnJS efficient interop)
-            using var blob = new Blob(new[] { bytes }, new BlobOptions { Type = mimeType });
-
-            // Decode via createImageBitmap (async, off main thread in the browser)
-            using var imageBitmap = await SpawnJSRuntime.Instance.CallAsync<Blob, ImageBitmap>("createImageBitmap", blob);
-
-            int srcW = (int)imageBitmap.Width;
-            int srcH = (int)imageBitmap.Height;
-
-            // Cap the decode size. Aspect is preserved, and an image already small enough is
-            // left exactly alone rather than resampled for nothing.
-            int width = srcW, height = srcH;
-            int longest = Math.Max(srcW, srcH);
-            if (MaxImportDimension > 0 && longest > MaxImportDimension)
-            {
-                float s = (float)MaxImportDimension / longest;
-                width = Math.Max(1, (int)MathF.Round(srcW * s));
-                height = Math.Max(1, (int)MathF.Round(srcH * s));
-            }
-
-            // Draw to an OffscreenCanvas to extract pixel data
-            using var canvas = new OffscreenCanvas(width, height);
-            using var ctx = canvas.Get2DContext();
-            ctx.JSRef!.CallVoid("drawImage", imageBitmap, 0, 0, width, height);
-
-            // Get the pixel data
-            using var imageData = ctx.GetImageData(0, 0, width, height);
-            using var data = imageData.Data;
-
-            // Read the pixel data into a byte array
-            var rgba = data.ReadBytes();
-
-            return (rgba, width, height);
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"[Import] Failed to decode image: {ex.Message}");
-            return null;
-        }
-    }
-
-    /// <summary>
-    /// Convert RGBA pixel data to grayscale.
-    /// </summary>
-    private static byte[] RgbaToGrayscale(byte[] rgba, int width, int height)
-    {
-        var gray = new byte[width * height];
-        for (int i = 0; i < width * height; i++)
-        {
-            int r = rgba[i * 4];
-            int g = rgba[i * 4 + 1];
-            int b = rgba[i * 4 + 2];
-            // ITU-R BT.601 luminance coefficients
-            gray[i] = (byte)((r * 77 + g * 150 + b * 29) >> 8);
-        }
-        return gray;
-    }
-
-    /// <summary>
-    /// Downsample RGBA to a smaller grayscale image for faster feature detection.
-    /// Uses area averaging for quality downsampling.
-    /// </summary>
-    private static byte[] DownsampleGrayscale(byte[] rgba, int srcW, int srcH, int dstW, int dstH)
-    {
-        var gray = new byte[dstW * dstH];
-        float scaleX = (float)srcW / dstW;
-        float scaleY = (float)srcH / dstH;
-
-        for (int dy = 0; dy < dstH; dy++)
-        {
-            int sy = Math.Min((int)(dy * scaleY), srcH - 1);
-            for (int dx = 0; dx < dstW; dx++)
-            {
-                int sx = Math.Min((int)(dx * scaleX), srcW - 1);
-                int srcIdx = (sy * srcW + sx) * 4;
-                int r = rgba[srcIdx];
-                int g = rgba[srcIdx + 1];
-                int b = rgba[srcIdx + 2];
-                gray[dy * dstW + dx] = (byte)((r * 77 + g * 150 + b * 29) >> 8);
-            }
-        }
-        return gray;
-    }
 
     /// <summary>
     /// Match features across all image pairs.
@@ -875,7 +604,7 @@ public class ImageImportService : IDisposable
                     $"[Import] {datasetName}: {videoFrames.Count} frames from {manifest.Video} in " +
                     $"{sw.Elapsed.TotalSeconds:F1}s (sharpest of {Math.Max(1, manifest.VideoCandidates > 0 ? manifest.VideoCandidates : 3)} per slot; " +
                     $"times {string.Join(" ", videoFrames.Take(4).Select(f => f.TimeSeconds.ToString("F2")))} ...)");
-                Console.WriteLine($"[Import] after extraction ({videoFrames.Sum(f => (long)f.Jpeg.Length) / (1024 * 1024)} MB of JPEG): {HeapReport()}");
+                Console.WriteLine($"[Import] after extraction ({videoFrames.Sum(f => f.Jpeg.Size) / (1024 * 1024)} MB of JPEG, held in the browser): {HeapReport()}");
             }
             else if (manifest != null)
             {
@@ -954,8 +683,8 @@ public class ImageImportService : IDisposable
                 try
                 {
                     if (videoFrames != null)
-                        source = new SpawnDev.SpawnJS.JSObjects.Blob(new byte[][] { videoFrames[fi].Jpeg },
-                            new BlobOptions { Type = "image/jpeg" });
+                        source = VideoFrameStore.Open(VideoFrameStore.Prefix + fileName)
+                            ?? throw new InvalidOperationException("not in the video frame store");
                     else
                     {
                         using var response = await SpawnJSRuntime.Instance.CallAsync<string, Response>("fetch", basePath + fileName);

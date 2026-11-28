@@ -21,21 +21,7 @@ public partial class Studio
 
     async Task DumpFillViewAsync(string key, byte[] rgba, int w, int h)
     {
-        _js.Set("__trW", w);
-        _js.Set("__trH", h);
-        _js.Set("__trPx", rgba);
-        await _js.CallVoidAsync("eval", @"
-            (function(){
-              var c = document.getElementById('trainerdump');
-              if (!c) { c = document.createElement('canvas'); c.id='trainerdump';
-                        c.style.position='fixed'; c.style.left='-99999px';
-                        document.body.appendChild(c); }
-              c.width = window.__trW; c.height = window.__trH;
-              var ctx = c.getContext('2d');
-              var img = ctx.createImageData(c.width, c.height);
-              img.data.set(new Uint8ClampedArray(window.__trPx));
-              ctx.putImageData(img, 0, 0);
-            })();");
+        PutHarnessCanvas("trainerdump", rgba, w, h);
         Console.WriteLine($"[Dataset] TRAINER-RENDER {key} {w}x{h}");
         await Task.Delay(1500);   // the harness polls every 500 ms; the next view would overwrite the canvas
     }

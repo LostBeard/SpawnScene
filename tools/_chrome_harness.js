@@ -41,6 +41,35 @@ function probe(port) {
 }
 
 /**
+ * PIDs of the LIVE Chrome processes whose command line uses this exact profile directory (WMI; Windows). Live = also seen by
+ * Get-Process: an exited Chrome can stay listed by WMI while another process (its crash handler) holds a handle to it, and such
+ * a zombie holds no profile lock - counting it would refuse every later launch (measured 2026-11-28).
+ */
+function profileHolders(profile) {
+  if (process.platform !== 'win32') return [];
+  const needle = `--user-data-dir=${profile}`.toLowerCase();
+  try {
+    const out = require('child_process').execFileSync('powershell.exe', ['-NoProfile', '-Command',
+      "$live = @(Get-Process chrome -ErrorAction SilentlyContinue | ForEach-Object { $_.Id }); " +
+      "Get-CimInstance Win32_Process -Filter \"Name='chrome.exe'\" | Where-Object { $live -contains $_.ProcessId } | " +
+      "ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }"],
+      { encoding: 'utf8', windowsHide: true, timeout: 30000 });
+    return out.split(/\r?\n/).filter(Boolean).map(l => l.split('\t'))
+      .filter(([, cmd]) => (cmd || '').toLowerCase().replace(/"/g, '').includes(needle))
+      .map(([pid]) => Number(pid)).filter(Boolean);
+  } catch { return []; }
+}
+
+/** Kill a process and its descendants by PID (never by image name). */
+function killTree(pid) {
+  try {
+    if (process.platform === 'win32')
+      require('child_process').execFileSync('taskkill', ['/F', '/T', '/PID', String(pid)], { stdio: 'ignore', windowsHide: true });
+    else process.kill(pid);
+  } catch { /* already gone */ }
+}
+
+/**
  * Ensure a debuggable Chrome is available.
  * Returns { port, endpoint, close() }. close() is a no-op if we attached to an existing one:
  * never kill a browser this process did not start.
@@ -65,6 +94,12 @@ async function ensureChrome({ headless = false } = {}) {
     || (fs.existsSync('T:\\') ? 'T:\\_harness_profiles' : os.tmpdir());
   const profile = path.join(profileRoot, `spawnscene-harness-${PORT}`);
   console.log(`[chrome] profile ${profile}`);
+  // A Chrome still running on this profile (a previous run's process that outlived its close) makes a second launch hit
+  // "profile error" - a dialog on TJ's desktop (2026-11-28). Refuse instead; the leftovers are named so they can be killed.
+  const holders = profileHolders(profile);
+  if (holders.length > 0)
+    throw new Error(`[chrome] ${holders.length} Chrome process(es) still run on ${profile} (PIDs ${holders.join(', ')}) - ` +
+      'a previous harness run did not exit cleanly. Kill those PIDs (they use only this harness profile) and rerun.');
   fs.mkdirSync(profile, { recursive: true });
 
   const args = [
@@ -129,14 +164,27 @@ async function ensureChrome({ headless = false } = {}) {
             // Ask politely first so the profile is flushed, then make sure it is gone.
             await new Promise(res => http.get(`http://127.0.0.1:${PORT}/json/close`, r => { r.resume(); r.on('end', res); }).on('error', () => res()));
           } catch { /* ignore */ }
-          try { process.kill(child.pid); } catch { /* already gone */ }
-          console.log('[chrome] closed the instance this run launched');
+          // The whole tree, then anything still on this run's profile: killing only child.pid left a second browser process of
+          // the same profile alive (2026-11-28), and the next run's launch on that profile raised Chrome's "profile error"
+          // dialog. Every process on this profile is this harness's own (the profile is per port and per harness).
+          killTree(child.pid);
+          for (let i = 0; i < 20; i++) {
+            const left = profileHolders(profile);
+            if (left.length === 0) break;
+            left.forEach(killTree);
+            await new Promise(r => setTimeout(r, 250));
+          }
+          const stuck = profileHolders(profile);
+          console.log(stuck.length === 0
+            ? '[chrome] closed the instance this run launched (no process left on its profile)'
+            : `[chrome] WARNING: ${stuck.length} process(es) still on ${profile}: ${stuck.join(', ')}`);
         },
       };
     }
     await new Promise(r => setTimeout(r, 400));
   }
-  try { process.kill(child.pid); } catch { /* ignore */ }
+  killTree(child.pid);
+  profileHolders(profile).forEach(killTree);
   throw new Error(`Chrome did not expose CDP on ${PORT} within 30s`);
 }
 

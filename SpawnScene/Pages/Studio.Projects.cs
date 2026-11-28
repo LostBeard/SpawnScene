@@ -168,17 +168,15 @@ public partial class Studio
             _statusMessage = $"Loading {source.FileName}...";
             BuildProjectDetailUI();
 
-            var imageBytes = await _projectService.GetSourceAsync(_activeProject.Id, source.FileName);
-            if (imageBytes == null) { _statusMessage = "Error: could not read source image"; BuildProjectDetailUI(); return; }
-
-            // Extract EXIF focal length before decoding (JPEG headers only)
-            var exifFocal = ExifReader.ExtractFocalLength(imageBytes);
+            // The OPFS File (a Blob): EXIF from its header prefix, the pixels decoded by the browser - never .NET bytes.
+            using var blob = await _projectService.GetSourceFileAsync(_activeProject.Id, source.FileName);
+            if (blob == null) { _statusMessage = "Error: could not read source image"; BuildProjectDetailUI(); return; }
+            var (exifFocal, _) = await ReadExifAsync(blob);
 
             // Decode image
             _statusMessage = "Decoding image...";
             BuildProjectDetailUI();
 
-            using var blob = new Blob(new byte[][] { imageBytes }, new BlobOptions { Type = "image/jpeg" });
             using var bitmap = await _js.CallAsync<Blob, ImageBitmap>("createImageBitmap", blob);
             int w = (int)bitmap.Width;
             int h = (int)bitmap.Height;
@@ -520,6 +518,7 @@ public partial class Studio
             Console.WriteLine($"[Studio] TempleRing farthest picks: [{string.Join(",", pickIdx)}]");
 
             var images = new List<ImportedImage>();
+            using var releaseImages = new ReleaseAllOnDispose(images);   // their device photos, when this run ends
             var cameras = new List<CameraParams>();
 
             foreach (int i in pickIdx)
@@ -528,18 +527,10 @@ public partial class Studio
                 _statusMessage = $"Loading {filename} ({images.Count + 1}/{pickIdx.Count})...";
                 BuildProjectDetailUI();
 
-                byte[] bytes = await _http.GetByteArrayAsync($"datasets/TempleRing/{filename}");
-                using var blob = new Blob(new byte[][] { bytes }, new BlobOptions { Type = "image/png" });
-                using var bitmap = await _js.CallAsync<Blob, ImageBitmap>("createImageBitmap", blob);
-                int w = (int)bitmap.Width;
-                int h = (int)bitmap.Height;
-
-                using var osc = new OffscreenCanvas(w, h);
-                using var ctx = osc.Get2DContext();
-                ctx.DrawImage(bitmap, 0, 0);
-                using var imageData = ctx.GetImageData(0, 0, w, h);
-                using var dataArray = imageData.Data;
-                var rgba = dataArray.ReadBytes();
+                // Photo -> GPU without .NET bytes (Studio.PhotoSource): size first (the camera needs it to decide the turn), then
+                // one decode that turns it on the canvas while uploading.
+                using var blob = await FetchBlobAsync($"datasets/TempleRing/{filename}");
+                var (w, h) = await ImageSizeAsync(blob);
 
                 cam.Width = w;
                 cam.Height = h;
@@ -551,14 +542,12 @@ public partial class Studio
                 // camera is turned with the pixels, so nothing downstream changes meaning.
                 // See ImageOrientation.
                 int turns = upright ? ImageOrientation.QuarterTurnsToUpright(cam) : 0;
-                if (turns != 0)
-                {
-                    rgba = ImageOrientation.RotateRgba(rgba, w, h, turns);
-                    cam = ImageOrientation.Rotate(cam, turns);
-                    (w, h) = (cam.Width, cam.Height);
-                }
+                var (rgbaDev, dw, dh) = await DecodePhotoToDeviceAsync(blob, 0, turns);
+                if (turns != 0) cam = ImageOrientation.Rotate(cam, turns);
+                (w, h) = (cam.Width, cam.Height);
+                if ((dw, dh) != (w, h)) throw new InvalidOperationException($"{filename}: turned decode {dw}x{dh} but camera {w}x{h}");
 
-                images.Add(new ImportedImage { FileName = filename, Width = w, Height = h, RgbaPixels = rgba });
+                images.Add(new ImportedImage { FileName = filename, Width = w, Height = h, GpuRgba = rgbaDev });
                 cameras.Add(cam);
                 if (turns != 0 && images.Count == 1)
                     Console.WriteLine($"[Studio] TempleRing upright: {turns} quarter turn(s), now {w}x{h}");
@@ -712,12 +701,7 @@ public partial class Studio
                 float? exposureStops = null;
                 try
                 {
-                    using var head = file.Slice(0, 256 * 1024);
-                    using var headBuf = await head.ArrayBuffer();
-                    using var headBytes = new Uint8Array(headBuf);
-                    var headData = headBytes.ReadBytes();
-                    exifFocal = ExifReader.ExtractFocalLength(headData);
-                    exposureStops = ExifReader.ExtractExposure(headData)?.Stops;
+                    (exifFocal, exposureStops) = await ReadExifAsync(file);
                 }
                 catch (Exception ex) { Console.WriteLine($"[Studio] {source.FileName}: no EXIF ({ex.Message})"); }
 
@@ -1267,20 +1251,14 @@ public partial class Studio
                 _statusMessage = $"Loading {name}...";
                 BuildProjectDetailUI();
 
-                // Read file bytes
-                using var stream = file.OpenReadStream(maxAllowedSize: 50 * 1024 * 1024);
-                using var ms = new MemoryStream();
-                await stream.CopyToAsync(ms);
-                var bytes = ms.ToArray();
-
-                // Decode image to get dimensions
+                // The browser's own File from the input (a Blob): read for its size and written to OPFS by the browser - the
+                // photo never enters .NET (was: IBrowserFile stream -> MemoryStream -> byte[], capped at 50 MB).
+                using var picked = FindPickedFile(file.Name);
+                if (picked == null) { Console.WriteLine($"[Studio] {file.Name}: picked file not found on the page"); continue; }
                 int width = 0, height = 0;
                 try
                 {
-                    using var blob = new Blob(new byte[][] { bytes }, new BlobOptions { Type = file.ContentType });
-                    using var bitmap = await _js.CallAsync<Blob, ImageBitmap>("createImageBitmap", blob);
-                    width = (int)bitmap.Width;
-                    height = (int)bitmap.Height;
+                    (width, height) = await ImageSizeAsync(picked);
                     Console.WriteLine($"[Studio] Image decoded: {name} ({width}x{height})");
                 }
                 catch (Exception ex2)
@@ -1288,9 +1266,8 @@ public partial class Studio
                     Console.WriteLine($"[Studio] Image decode failed: {ex2.Message}");
                 }
 
-                // Save to OPFS
-                await _projectService.AddSourceAsync(_activeProject.Id, name, bytes, width, height);
-                Console.WriteLine($"[Studio] Saved source: {name} ({bytes.Length / 1024}KB)");
+                await _projectService.AddSourceAsync(_activeProject.Id, name, picked, width, height);
+                Console.WriteLine($"[Studio] Saved source: {name} ({picked.Size / 1024}KB)");
             }
 
             _statusMessage = null;
@@ -1341,7 +1318,8 @@ public partial class Studio
             });
             string stem = System.IO.Path.GetFileNameWithoutExtension(fileName);
             foreach (var f in frames)
-                await _projectService.AddSourceAsync(_activeProject.Id, $"{stem}_{f.Name}", f.Jpeg, f.Width, f.Height);
+                using (f.Jpeg)
+                    await _projectService.AddSourceAsync(_activeProject.Id, $"{stem}_{f.Name}", f.Jpeg, f.Width, f.Height);
             Console.WriteLine($"[Studio] {fileName}: {frames.Count} frames saved as sources in {sw.Elapsed.TotalSeconds:F1}s");
         }
         finally
@@ -1397,12 +1375,12 @@ public partial class Studio
             // Six downloads in flight (the browser's per-host limit): through the hub, one at a time took 39.5 s for
             // Hamamni's 59 photos on a cold cache. Stored in order as each completes.
             const int InFlight = 6;
-            var pending = new Queue<Task<byte[]>>();
+            var pending = new Queue<Task<Blob>>();
             int next = 0;
             void Fill()
             {
                 while (pending.Count < InFlight && next < sample.Images.Count)
-                    pending.Enqueue(_http.GetByteArrayAsync(folder + Uri.EscapeDataString(sample.Images[next++])));
+                    pending.Enqueue(FetchBlobAsync(folder + Uri.EscapeDataString(sample.Images[next++])));
             }
             Fill();
             for (int i = 0; i < sample.Images.Count; i++)
@@ -1410,23 +1388,19 @@ public partial class Studio
                 string file = sample.Images[i];
                 _statusMessage = $"Downloading {sample.Name}: photo {i + 1} of {sample.Images.Count}...";
                 BuildProjectDetailUI();
-                var bytes = await pending.Dequeue();
+                using var blob = await pending.Dequeue();
                 Fill();
                 int width = 0, height = 0;
                 try
                 {
-                    string type = file.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? "image/png" : "image/jpeg";
-                    using var blob = new Blob(new byte[][] { bytes }, new BlobOptions { Type = type });
-                    using var bitmap = await _js.CallAsync<Blob, ImageBitmap>("createImageBitmap", blob);
-                    width = (int)bitmap.Width;
-                    height = (int)bitmap.Height;
+                    (width, height) = await ImageSizeAsync(blob);
                 }
                 catch (Exception decode)
                 {
                     Console.WriteLine($"[Studio] sample {file}: decode failed ({decode.Message}), stored anyway");
                 }
                 // Prefixed with the sample's folder so two samples in one project cannot collide.
-                await _projectService.AddSourceAsync(project.Id, $"{sample.Folder.Trim('/')}_{file}", bytes, width, height);
+                await _projectService.AddSourceAsync(project.Id, $"{sample.Folder.Trim('/')}_{file}", blob, width, height);
             }
 
             _projects = await _projectService.ListProjectsAsync();
@@ -1529,23 +1503,17 @@ public partial class Studio
 
         try
         {
-            var bytes = await _http.GetByteArrayAsync(path);
+            using var blob = await FetchBlobAsync(path);
             int width = 0, height = 0;
-            try
-            {
-                using var blob = new Blob(new byte[][] { bytes }, new BlobOptions { Type = "image/png" });
-                using var bitmap = await _js.CallAsync<Blob, ImageBitmap>("createImageBitmap", blob);
-                width = (int)bitmap.Width;
-                height = (int)bitmap.Height;
-            }
-            catch { }
+            try { (width, height) = await ImageSizeAsync(blob); }
+            catch (Exception ex) { Console.WriteLine($"[Studio] sample {name}: decode failed ({ex.Message}), stored anyway"); }
 
-            await _projectService.AddSourceAsync(_activeProject.Id, $"{name}.png", bytes, width, height);
+            await _projectService.AddSourceAsync(_activeProject.Id, $"{name}.png", blob, width, height);
             _projects = await _projectService.ListProjectsAsync();
             _activeProject = _projects.FirstOrDefault(p => p.Id == _activeProject.Id) ?? _activeProject;
             _statusMessage = null;
             BuildProjectDetailUI();
-            Console.WriteLine($"[Studio] Loaded sample '{name}' ({bytes.Length / 1024}KB, {width}x{height})");
+            Console.WriteLine($"[Studio] Loaded sample '{name}' ({blob.Size / 1024}KB, {width}x{height})");
         }
         catch (Exception ex)
         {
@@ -1589,10 +1557,10 @@ public partial class Studio
         if (_thumbnailCache.ContainsKey(key) || _device == null || _queue == null) return;
         try
         {
-            var pixels = await _projectService.GetSceneThumbnailAsync(projectId, sceneId);
+            using var pixels = await _projectService.GetSceneThumbnailAsync(projectId, sceneId);
             if (pixels == null || pixels.Length == 0) return;
 
-            // OPFS → byte[] is the file-I/O boundary; upload that straight to the GPU texture.
+            // OPFS -> JS Uint8Array -> GPU texture: the pixels never enter .NET.
             UploadThumbnailToCache(key, pixels, 320, 200);
 
             // In place when the page shows a tile for it (the browser's cards), else rebuild that page.
@@ -1610,18 +1578,6 @@ public partial class Studio
     }
 
     private void UploadThumbnailToCache(string key, TypedArray pixels, int width, int height)
-    {
-        if (_device == null || _queue == null) return;
-        var (tex, view) = CreateThumbnailTexture(key, width, height);
-        _queue.WriteTexture(
-            new GPUTexelCopyTextureInfo { Texture = tex },
-            pixels,
-            new GPUTexelCopyBufferLayout { Offset = 0, BytesPerRow = (uint)(width * 4), RowsPerImage = (uint)height },
-            new uint[] { (uint)width, (uint)height });
-        _thumbnailCache[key] = (tex, view);
-    }
-
-    private void UploadThumbnailToCache(string key, byte[] pixels, int width, int height)
     {
         if (_device == null || _queue == null) return;
         var (tex, view) = CreateThumbnailTexture(key, width, height);

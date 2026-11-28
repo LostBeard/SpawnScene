@@ -12,9 +12,9 @@ namespace SpawnScene.Services;
 /// </summary>
 public static class GpuImageOps
 {
-    // Nearest-neighbour downsample + integer BT.601 luma: EXACTLY ImageImportService.DownsampleGrayscale /
-    // RgbaToGrayscale (same float scale, same truncation, same (r*77 + g*150 + b*29) >> 8), so the detector sees
-    // the same bytes it saw from the managed path and finds the same features.
+    // Nearest-neighbour downsample + integer BT.601 luma (float scale, truncation, (r*77 + g*150 + b*29) >> 8): the exact
+    // arithmetic of the managed grayscale this replaced (removed 2026-11-28 with every host photo path), so the detector
+    // finds the same features it always did.
     static void GrayKernel(Index1D i, ArrayView1D<int, Stride1D.Dense> rgba, ArrayView1D<int, Stride1D.Dense> gray,
         int srcW, int srcH, int dstW, float scaleX, float scaleY)
     {

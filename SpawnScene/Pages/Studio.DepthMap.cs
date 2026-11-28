@@ -30,36 +30,19 @@ public partial class Studio
             DepthEstimationService.SetSquareInput(patchesPerSide);
 
             // -- Decode --
-            byte[] bytes = await _http.GetByteArrayAsync(imageUrl);
-            string mime = imageUrl.EndsWith(".png", StringComparison.OrdinalIgnoreCase)
-                ? "image/png" : "image/jpeg";
-            using var blob = new Blob(new byte[][] { bytes }, new BlobOptions { Type = mime });
-            using var bitmap = await _js.CallAsync<Blob, ImageBitmap>("createImageBitmap", blob);
-
-            // Cap the decode the same way import does - the point is the model's detail, not
-            // how many pixels we upsample it onto.
-            int srcW = (int)bitmap.Width, srcH = (int)bitmap.Height;
-            int cap = ImageImportService.MaxImportDimension;
-            int w = srcW, h = srcH;
-            if (Math.Max(srcW, srcH) > cap)
-            {
-                float s = (float)cap / Math.Max(srcW, srcH);
-                w = Math.Max(1, (int)MathF.Round(srcW * s));
-                h = Math.Max(1, (int)MathF.Round(srcH * s));
-            }
-            using var osc = new OffscreenCanvas(w, h);
-            using var octx = osc.Get2DContext();
-            octx.DrawImage(bitmap, 0, 0, w, h);
-            using var srcData = octx.GetImageData(0, 0, w, h);
-            using var srcBytes = srcData.Data;
-            var rgba = srcBytes.ReadBytes();
+            // Photo -> GPU without .NET bytes (Studio.PhotoSource), capped the way import caps it - the point is the model's
+            // detail, not how many pixels we upsample it onto.
+            using var blob = await FetchBlobAsync(imageUrl);
+            var (srcW, srcH) = await ImageSizeAsync(blob);
+            var (rgbaDev, w, h) = await DecodePhotoToDeviceAsync(blob, ImageImportService.MaxImportDimension);
             Console.WriteLine($"[DepthMap] {srcW}x{srcH} decoded to {w}x{h}");
 
             // -- Depth --
             if (!_depthService.IsReady)
                 await _depthService.LoadModelAsync(DepthEstimationService.DefaultModelId);
 
-            var img = new ImportedImage { FileName = imageUrl, Width = w, Height = h, RgbaPixels = rgba };
+            var img = new ImportedImage { FileName = imageUrl, Width = w, Height = h, GpuRgba = rgbaDev };
+            using var releaseImg = new ReleaseOnDispose(img);   // the device photo, released when this run ends
             var depth = await _depthService.EstimateDepthAsync(img);
             if (depth?.RawDepthGpu == null)
             {
@@ -108,21 +91,7 @@ public partial class Studio
             }
 
             // -- Put it on a plain canvas the harness can read as a PNG --
-            _js.Set("__depthW", dw);
-            _js.Set("__depthH", dh);
-            _js.Set("__depthPx", px);
-            await _js.CallVoidAsync("eval", @"
-                (function(){
-                  var c = document.getElementById('depthdump');
-                  if (!c) { c = document.createElement('canvas'); c.id='depthdump';
-                            c.style.position='fixed'; c.style.left='-99999px';
-                            document.body.appendChild(c); }
-                  c.width = window.__depthW; c.height = window.__depthH;
-                  var ctx = c.getContext('2d');
-                  var img = ctx.createImageData(c.width, c.height);
-                  img.data.set(new Uint8ClampedArray(window.__depthPx));
-                  ctx.putImageData(img, 0, 0);
-                })();");
+            PutHarnessCanvas("depthdump", px, dw, dh);
 
             Console.WriteLine($"[DepthMap] READY {dw}x{dh}");
             await Task.Delay(1500);

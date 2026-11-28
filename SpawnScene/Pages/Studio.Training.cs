@@ -2259,35 +2259,9 @@ public partial class Studio
     {
         try
         {
-            byte[]? bytes;
-            if (fromProjectStore)
-            {
-                if (_activeProject == null)
-                {
-                    Console.WriteLine($"[Train] {url} is a project source but no project is open");
-                    return false;
-                }
-                bytes = await _projectService.GetSourceAsync(_activeProject.Id, url);
-                if (bytes == null)
-                {
-                    Console.WriteLine($"[Train] project source {url} is missing");
-                    return false;
-                }
-            }
-            else if (url.StartsWith(VideoFrameStore.Prefix, StringComparison.Ordinal))
-            {
-                if (!VideoFrameStore.TryGet(url, out var frame))
-                {
-                    Console.WriteLine($"[Train] video frame {url} is not in the frame store");
-                    return false;
-                }
-                bytes = frame;
-            }
-            else
-            {
-                bytes = await _http.GetByteArrayAsync(url);
-            }
-            using var blob = new Blob(new byte[][] { bytes }, new BlobOptions { Type = "image/png" });
+            // The photo as a JS Blob from its store (OPFS File / video frame / fetch) - never .NET bytes (Studio.PhotoSource).
+            using var blob = await OpenPhotoBlobAsync(url, fromProjectStore);
+            if (blob == null) return false;
             using var bitmap = await _js.CallAsync<Blob, ImageBitmap>("createImageBitmap", blob);
 
             // The turn was applied to the camera at generation time; the picture has to get the

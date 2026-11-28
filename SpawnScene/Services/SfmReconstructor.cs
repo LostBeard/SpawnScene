@@ -1942,7 +1942,7 @@ public class SfmReconstructor
                     Points3D.Add(new ReconstructedPoint
                     {
                         Position = pt3D.Value,
-                        Color = featA.ColorRgb ?? GetPixelColor(images[idxA], featA.X, featA.Y),
+                        Color = featA.ColorRgb ?? new Vector3(0.5f),   // stamped on the device at detection; no host pixels exist
                     });
                     results.Add((match, ptIdx));
                 }
@@ -2503,19 +2503,6 @@ public class SfmReconstructor
     {
         for (int i = 0; i < a.Length; i++)
             a[i] = -a[i];
-    }
-
-    private static Vector3 GetPixelColor(ImportedImage img, float x, float y)
-    {
-        int px = Math.Clamp((int)x, 0, img.Width - 1);
-        int py = Math.Clamp((int)y, 0, img.Height - 1);
-        int idx = (py * img.Width + px) * 4;
-        if (idx + 2 >= img.RgbaPixels.Length) return Vector3.One;
-        return new Vector3(
-            img.RgbaPixels[idx] / 255f,
-            img.RgbaPixels[idx + 1] / 255f,
-            img.RgbaPixels[idx + 2] / 255f
-        );
     }
 
     // ══════════════════════════════════════════════════════════

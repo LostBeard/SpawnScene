@@ -912,13 +912,8 @@ public class MultiViewGenerationService
             {
                 var im = images[img];
                 var f = im.Features[feat];
-                if (f.ColorRgb is { } fc) { sum += fc; n++; continue; } // stamped at detection (same pixel)
-                int px = Math.Clamp((int)MathF.Round(f.X), 0, im.Width - 1);
-                int py = Math.Clamp((int)MathF.Round(f.Y), 0, im.Height - 1);
-                int o = (py * im.Width + px) * 4;
-                if (im.RgbaPixels.Length < o + 3) continue;
-                sum += new System.Numerics.Vector3(im.RgbaPixels[o], im.RgbaPixels[o + 1], im.RgbaPixels[o + 2]) / 255f;
-                n++;
+                // Colours are stamped on the device at detection (ImageImportService.DetectOnDeviceAsync); no host pixels exist.
+                if (f.ColorRgb is { } fc) { sum += fc; n++; }
             }
             pos.Add(ba.PointAt(p));
             col.Add(n > 0 ? sum / n : new System.Numerics.Vector3(0.5f));
@@ -1847,7 +1842,7 @@ public class MultiViewGenerationService
                 var depthMaps = poses.Depths.Select(d => d?.RawDepthGpu is { } g
                     ? new DepthFusionInit.DepthMap(g, d.Width, d.Height) : (DepthFusionInit.DepthMap?)null).ToList();
                 var fused = await DepthFusionInit.FuseAsync(_gpu.Accelerator!, poses.Cameras, depthMaps, posed,
-                    baCloud.Positions, images.Select(im => (byte[]?)im.RgbaPixels).ToList(), DepthFusionInitStride,
+                    baCloud.Positions, DepthFusionInitStride,
                     DepthFusionRelTol, maxScale, snapEdges: DepthToGaussianKernel.EdgeSnapEnabled,
                     deviceRgba: async i =>
                     {
@@ -2315,8 +2310,8 @@ public class MultiViewGenerationService
 
         LastChunkSize = chunkSize;
         Console.WriteLine(
-            $"[MultiView] frame uploads: {uploads.Uploads} new, {uploads.Reuses} reused, {uploads.Released} released " +
-            "after their pass (an anchor is in every chunk; each upload is a full RGBA frame)");
+            $"[MultiView] device photos: {uploads.Released} released after their pass (decoded from each photo's Source on " +
+            "demand; an anchor is in every chunk)");
         Console.WriteLine(
             $"[MultiView] chunked poses done: {result.PosedCount}/{images.Count} views posed in one " +
             $"frame, {result.ChunksRejected} chunk(s) rejected; {ImageImportService.HeapReport()}");

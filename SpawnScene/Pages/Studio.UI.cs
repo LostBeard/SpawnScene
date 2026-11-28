@@ -244,10 +244,33 @@ public partial class Studio
         });
         }
 
+        LogTopBarForHarness();
         BuildEditToolbar();
 
         if (_showSettings)
             BuildSettingsPanel();
+    }
+
+    string? _lastTopBarLog;
+
+    /// <summary>
+    /// Harness only (autotest URLs): where the viewer's top-bar buttons are, as "[UI] topbar Edit=x,y AR=x,y ...", logged when
+    /// it changes. The bar depends on the origin (Send to Headset is hidden on loopback and its width is measured text), so
+    /// tools/_cdp_edit.js clicks from this line, not fixed coordinates: fixed ones hit Send to Headset on spawnscene.com
+    /// (2026-11-28), which opened Meta's page in a new window, backgrounded the app (2 FPS) and every edit click missed.
+    /// </summary>
+    void LogTopBarForHarness()
+    {
+        if (!_nav.Uri.Contains("autotest=", StringComparison.OrdinalIgnoreCase)) return;
+        var sb = new System.Text.StringBuilder("[UI] topbar");
+        foreach (var e in _uiRoot.Children)
+            if (e is UIButton b && b.Y == 12 && b.X > 200)
+                sb.Append(' ').Append(b.Text.Replace(' ', '_')).Append('=')
+                  .Append((int)(b.X + b.Width / 2)).Append(',').Append((int)(b.Y + b.Height / 2));
+        var line = sb.ToString();
+        if (line == _lastTopBarLog) return;
+        _lastTopBarLog = line;
+        Console.WriteLine(line);
     }
 
     private void BuildSettingsPanel()

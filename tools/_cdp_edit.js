@@ -29,6 +29,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const ws = new WebSocket(tab.webSocketDebuggerUrl);
   await new Promise(r => ws.on('open', r));
   let id = 1; const pend = new Map(); let passed = false;
+  let topbar = null;
+  // Centre of a top-bar button from the app's own [UI] topbar line; the fixed fallback is for builds that predate it (loopback layout).
+  const bar = (name, fx, fy) => { if (topbar && topbar[name]) return topbar[name]; console.log(`topbar: no ${name} in the app's layout log - using the loopback position ${fx},${fy}`); return [fx, fy]; };
   ws.on('message', raw => {
     const m = JSON.parse(raw.toString());
     if (m.id && pend.has(m.id)) pend.get(m.id)(m);
@@ -43,6 +46,10 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     }
     if (m.method === 'Runtime.consoleAPICalled') {
       const t = (m.params.args || []).map(a => a.value ?? a.description ?? '').join(' ');
+      // The app's top bar as laid out on THIS origin (Studio.LogTopBarForHarness): Send to Headset shows on a public origin
+      // and moves Edit, so the Edit clicks below read it instead of trusting fixed coordinates.
+      const tb = t.match(/^\[UI\] topbar(.*)$/);
+      if (tb) { topbar = {}; for (const [, k, x, y] of tb[1].matchAll(/ (\S+)=(\d+),(\d+)/g)) topbar[k] = [+x, +y]; }
       if ((process.env.SPAWNSCENE_EDIT_WAIT ? new RegExp(process.env.SPAWNSCENE_EDIT_WAIT) : /\[Autotest\] PASS/).test(t)) passed = true;
       if (process.env.SPAWNSCENE_EDIT_PRINT && new RegExp(process.env.SPAWNSCENE_EDIT_PRINT).test(t)) console.log('CON ' + t.slice(0, 400));
       // SPAWNSCENE_EDIT_SHOT_ON="regex with (name)": a screenshot each time the app logs a matching line (e.g. the
@@ -137,7 +144,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       await send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: dir });
       await click(253, 264); await sleep(10000);          // Open (first scene card)
       await shot('e0_scene');
-      await click(1288, 28); await sleep(600);            // Edit (a project scene's viewer: no Depth button)
+      await click(...bar('Edit', 1288, 28)); await sleep(600);            // Edit (a project scene's viewer: no Depth button)
       await click(79, 391); await sleep(60000);           // Export file (Studio.Edit toolbar, row 8 left)
       console.log('downloads: ' + fs.readdirSync(dir).join(', '));
       return;
@@ -148,7 +155,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       await shot('t0_project');
       await click(253, 264); await sleep(8000);          // Open (first scene card)
       await shot('t1_trained');
-      await click(1288, 28); await sleep(600);            // Edit
+      await click(...bar('Edit', 1288, 28)); await sleep(600);            // Edit
       await click(79, 97);                                // Select
       await drag(300, 150, 700, 800);     // right of the toolbar (a drag that starts on it is a toolbar click)
       await click(79, 307); await sleep(2500);            // Copy
@@ -177,7 +184,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     if (process.env.SPAWNSCENE_EDIT_FLOW === 'brush') {
       // SPAWNSCENE_EDIT_FLOW=brush (after importing the Bicycle sample): Brush, one stroke along the top tube; a Ctrl
       // stroke through its middle takes part back; Delete, Undo. Counts print as [Edit].
-      await click(1288, 28); await sleep(800);                       // Edit
+      await click(...bar('Edit', 1288, 28)); await sleep(800);                       // Edit
       await click(...B.brush); await sleep(500);
       await drag(640, 330, 900, 330);                                 // along the top tube
       await sleep(2500); await shot('b0_stroke');
@@ -192,7 +199,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     if (process.env.SPAWNSCENE_EDIT_FLOW === 'mask') {
       // SPAWNSCENE_EDIT_FLOW=mask (after importing the Bicycle sample): Select the front wheel; Shift-drag adds the rear
       // wheel; the Subtract button, then a drag takes the rear hub back out; Delete, Undo. Counts print as [Edit].
-      await click(1288, 28); await sleep(800);                       // Edit
+      await click(...bar('Edit', 1288, 28)); await sleep(800);                       // Edit
       await click(...B.select); await sleep(500);
       await drag(505, 390, 720, 645);                                 // front wheel
       await sleep(1500); await shot('m0_front');
@@ -211,7 +218,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     if (process.env.SPAWNSCENE_EDIT_FLOW === 'filter') {
       // SPAWNSCENE_EDIT_FLOW=filter (after an import): the selection filters on the whole scene - fainter than 0.2,
       // Delete, Undo; Select all + Invert (nothing); the largest 3% of the splats, Delete, Undo. Counts print as [Edit].
-      await click(1288, 28); await sleep(800);                       // Edit (an imported scene: Edit AR VR Settings)
+      await click(...bar('Edit', 1288, 28)); await sleep(800);                       // Edit (an imported scene: Edit AR VR Settings)
       await shot('f0_edit');
       await click(sliderX(0.4), Y.faintSlider); await sleep(2500);   // 0.4 of 0..0.5 = fainter than 0.2
       await shot('f1_faint');
@@ -229,7 +236,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       await shot('f5_undone');
       return;
     }
-    await click(1208, 28); await sleep(500);
+    await click(...bar('Edit', 1208, 28)); await sleep(500);
     if (process.env.SPAWNSCENE_EDIT_FLOW === 'insert') {
       // SPAWNSCENE_EDIT_FLOW=insert: Insert scene -> the newest other saved scene (this profile keeps earlier runs'
       // projects), then back off with touch pinch-ins to see both side by side.

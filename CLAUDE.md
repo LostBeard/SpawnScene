@@ -21,7 +21,7 @@ around KorniaRacoLightGlueParityTests (2026-10-08; cause not pinned - cumulative
 7/7 in 7 min; `_runs/bones-cpu-suite.cmd` runs both). `autotest=kornia-parity` is the same parity check on WebGPU (copy
 `_scratch/lg/ref/images_2x3x416x640.f32` and `_scratch/kornia/ref/k1024_*` into the publish's `wwwroot/test/kornia/`). After a package
 upgrade also run a MULTI-photo sample (`autotest=samples&name=hamamni-baths&generate=1500`: 57/59 placed on ML 5.3.4, 55/59 on
-5.8.38 - a different SfM trajectory from correctly rounded WebGPU math, pinecone unchanged at 87/95) and read `[Import] Error` / `not placed:`,
+5.8.38-5.8.40 - a different SfM trajectory from correctly rounded WebGPU math, pinecone unchanged at 87/95) and read `[Import] Error` / `not placed:`,
 not just DONE. A feature matcher FAULT fails Generate (FeatureMatchingException); the SfM fallbacks must let it through. GPU checks run in the browser through
 `tools/_cdp_*.js` against a served publish: `_cdp_trainer_gate.js` (trainer shaders vs CPU oracles), `_cdp_dataset.js`
 (datasets, `AUTOTEST=project` for the user path, `AUTOTEST=textlab` for text rendering), `_cdp_page.js` (screenshot any

@@ -43,14 +43,18 @@
 		<PackageReference Include="SpawnDev.GameUI" Version="1.1.1" />
 		<!-- SPZ v4 attribute streams are zstd (Chrome's DecompressionStream has none). MIT, pure C#. -->
 		<PackageReference Include="ZstdSharp.Port" Version="0.8.8" />
-		<PackageReference Include="SpawnDev.ILGPU.ML" Version="5.8.38" />
+		<PackageReference Include="SpawnDev.ILGPU.ML" Version="5.8.40" />
 		<!-- Direct: SpawnScene writes its own ILGPU kernels and uses WebGPUBufferAccounting, so it names the ILGPU it is tested on
-		     (the same version ILGPU.ML 5.8.38 asks for). -->
-		<PackageReference Include="SpawnDev.ILGPU" Version="5.4.55" />
+		     (5.4.56: f64 on WebGPU is correct on Linux/Mesa browsers too - the bundle adjuster's doubles were f32-precise there). -->
+		<PackageReference Include="SpawnDev.ILGPU" Version="5.4.56" />
 		<PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.DevServer" Version="10.0.12" PrivateAssets="all" />
 		<!-- 3.0.12+: earlier SpawnJS.Blazor asked only for SpawnJS 3.0.8, which lacks the 3.0.10 trim fix and the 3.0.11 browser-only
 		     assembly mark (3200 CA1416 warnings in this app). -->
 		<PackageReference Include="SpawnDev.SpawnJS.Blazor" Version="3.0.12" />
+		<!-- WORKAROUND: dotnet/runtime#135090 - a boot file the browser cached as a failure blocks every later start, even a hard reload
+		     (seen on the live site 2026-11-28: "download System.Runtime.Intrinsics...wasm failed 0 TypeError: Failed to fetch").
+		     Tracked at LostBeard/SpawnDev.Blazor.BootRecovery#1; remove once the runtime retries with cache: "reload". -->
+		<PackageReference Include="SpawnDev.Blazor.BootRecovery" Version="1.0.1" />
 	</ItemGroup>
 
 

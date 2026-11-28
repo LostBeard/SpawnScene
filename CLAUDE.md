@@ -17,7 +17,12 @@ dotnet publish ./SpawnScene/ --nologo -c:Release --output publish
 
 **Tests:** `dotnet test SpawnScene.Tests -c Release` (NUnit; links app sources, CPU). The full run crashes the test host
 around KorniaRacoLightGlueParityTests (2026-10-08; cause not pinned - cumulative, every test passes in two runs: `--filter
-"FullyQualifiedName!~KorniaRacoLightGlueParity"` 512/512 in 40 min, then `"FullyQualifiedName~KorniaRacoLightGlueParity"` 7/7). GPU checks run in the browser through
+"FullyQualifiedName!~KorniaRacoLightGlueParity"` (542/542 in 33 min on 2026-11-28), then `"FullyQualifiedName~KorniaRacoLightGlueParity"`
+7/7 in 7 min; `_runs/bones-cpu-suite.cmd` runs both). `autotest=kornia-parity` is the same parity check on WebGPU (copy
+`_scratch/lg/ref/images_2x3x416x640.f32` and `_scratch/kornia/ref/k1024_*` into the publish's `wwwroot/test/kornia/`). After a package
+upgrade also run a MULTI-photo sample (`autotest=samples&name=hamamni-baths&generate=1500`: 57/59 placed on ML 5.3.4, 55/59 on
+5.8.38 - a different SfM trajectory from correctly rounded WebGPU math, pinecone unchanged at 87/95) and read `[Import] Error` / `not placed:`,
+not just DONE. A feature matcher FAULT fails Generate (FeatureMatchingException); the SfM fallbacks must let it through. GPU checks run in the browser through
 `tools/_cdp_*.js` against a served publish: `_cdp_trainer_gate.js` (trainer shaders vs CPU oracles), `_cdp_dataset.js`
 (datasets, `AUTOTEST=project` for the user path, `AUTOTEST=textlab` for text rendering), `_cdp_page.js` (screenshot any
 page; from Git Bash pass `MSYS_NO_PATHCONV=1`). Score captured views with `tools/score_views.py`.
@@ -48,8 +53,8 @@ make_sample_catalog.py. Research/demo-samples-2026-10-07.md.
 
 SpawnScene is a fully client-side Blazor WebAssembly Gaussian Splatting application. It generates 3D scenes from a single photo using monocular depth estimation (DepthAnything V2), with the entire pipeline running on the GPU via WebGPU and SpawnDev.ILGPU. No server backend.
 
-**Stack (2026-10-02):** .NET 10 / C# 13, Blazor WASM (AOT by default, IL kept), SpawnDev.SpawnJS.Blazor 3.x (browser
-interop), SpawnDev.ILGPU 5.3.x (WebGPU compute), SpawnDev.ILGPU.ML 5.3.x (GPU inference: Depth Anything V3, RaCo-ALIKED +
+**Stack (2026-11-28):** .NET 10 / C# 13 (SDK 10 pinned by global.json), Blazor WASM (AOT by default, IL kept), SpawnDev.SpawnJS.Blazor 3.x (browser
+interop), SpawnDev.ILGPU 5.4.x (WebGPU compute), SpawnDev.ILGPU.ML 5.8.x (GPU inference: Depth Anything V3, RaCo-ALIKED +
 LightGlue+ learned matching), SpawnDev.GameUI (the WebGPU UI), native WebGPU (WGSL training and rendering shaders). Exact
 versions: SpawnScene/SpawnScene.csproj. Multi-photo scenes: learned matching -> GPU SfM (five-point, rotation averaging,
 GPU bundle adjustment) -> Gaussian splat training against the photos; one photo: monocular depth -> splats.
@@ -302,4 +307,6 @@ only for numbers being reported.
 
 ### Deployment
 
-GitHub Actions workflow (`.github/workflows/deploy-to-github-pages.yml`, manual trigger) publishes to `gh-pages` branch. It rewrites the base tag in `index.html` to `/SpawnScene/` and copies `index.html` to `404.html` for SPA routing.
+GitHub Actions workflow (`.github/workflows/deploy-to-github-pages.yml`, manual trigger) publishes to `gh-pages` branch: AOT with the
+default WasmDedup (WasmDedup=false is non-production only; ILGPU 5.4.38 fixed the slow aot-instances step), 16 GB swap + a `[mem]`
+sampler for the runner's memory peak, SDK 10 via global.json. It rewrites the base tag in `index.html` to `/SpawnScene/` and copies `index.html` to `404.html` for SPA routing.

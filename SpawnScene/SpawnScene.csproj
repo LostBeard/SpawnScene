@@ -40,15 +40,17 @@
 
 	<ItemGroup>
 		<PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly" Version="10.0.12" />
-		<PackageReference Include="SpawnDev.GameUI" Version="1.0.0" />
+		<PackageReference Include="SpawnDev.GameUI" Version="1.1.1" />
 		<!-- SPZ v4 attribute streams are zstd (Chrome's DecompressionStream has none). MIT, pure C#. -->
 		<PackageReference Include="ZstdSharp.Port" Version="0.8.8" />
-		<PackageReference Include="SpawnDev.ILGPU.ML" Version="5.3.4" />
-		<!-- Direct, ahead of ILGPU.ML's own reference: 5.2.18-local.2+ fixes WebGPU loop exits that skip code
-		     (early return from nested loops), helpers taking LocalMemory views (GpuEpipolarRansac), and compiles one pipeline per kernel instead of one per dispatch size. local.3-.5 add WebGPUBufferAccounting (live buffers, creation sites). -->
-		<PackageReference Include="SpawnDev.ILGPU" Version="5.3.5" />
+		<PackageReference Include="SpawnDev.ILGPU.ML" Version="5.8.38" />
+		<!-- Direct: SpawnScene writes its own ILGPU kernels and uses WebGPUBufferAccounting, so it names the ILGPU it is tested on
+		     (the same version ILGPU.ML 5.8.38 asks for). -->
+		<PackageReference Include="SpawnDev.ILGPU" Version="5.4.55" />
 		<PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.DevServer" Version="10.0.12" PrivateAssets="all" />
-		<PackageReference Include="SpawnDev.SpawnJS.Blazor" Version="3.0.2" />
+		<!-- 3.0.12+: earlier SpawnJS.Blazor asked only for SpawnJS 3.0.8, which lacks the 3.0.10 trim fix and the 3.0.11 browser-only
+		     assembly mark (3200 CA1416 warnings in this app). -->
+		<PackageReference Include="SpawnDev.SpawnJS.Blazor" Version="3.0.12" />
 	</ItemGroup>
 
 

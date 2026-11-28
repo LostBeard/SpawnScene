@@ -19,16 +19,42 @@ jobs:
       with:
         dotnet-version: '10'
 
+    # The repo's global.json pins SDK 10.0.x. ubuntu-latest also ships SDK 11 (since 2026-11) and `dotnet` would pick it:
+    # the workload step then installs the net11 wasm-tools and publish fails with NETSDK1147 (wasm-tools-net10 missing).
+    # Locally SDK 11 builds the net10 app with 0 errors and no AppBundle. This prints which SDK the pin selected.
+    - name: Show .NET SDK
+      run: dotnet --version
+
     # Install dotnet wasm buildtools workload
     - name: Install .NET WASM Build Tools
-      run: dotnet workload install wasm-tools        
+      run: dotnet workload install wasm-tools
 
-    # publishes Blazor project to the publish-folder
-    # WasmDedup=false: AOT compiles generic instantiations per assembly, in parallel, instead of one single-threaded
-    # aot-instances module (measured on the same ILGPU stack: 65-80 min -> ~5 min, no runtime difference, ~53% larger
-    # dotnet.native.wasm - still far under GitHub Pages' 100 MB file limit).
+    # The AOT publish can outgrow the runner's 16 GB at its peak (parallel clang -O2 on the big .bc files). 2026-11-27: three of
+    # four SpawnDev.ILGPU.ML deploys of the same shape died there with "MSB4166: Child node exited prematurely" (the kernel's OOM
+    # kill); the job then hung and GitHub kept no log. Extra swap lets the peak through at full optimization; the sampler below
+    # prints memory every 30 s so the peak is on record.
+    - name: Add swap for the AOT peak
+      run: |
+        free -m
+        sudo fallocate -l 16G /mnt/aot.swap
+        sudo chmod 600 /mnt/aot.swap
+        sudo mkswap /mnt/aot.swap
+        sudo swapon /mnt/aot.swap
+        free -m
+        df -h /mnt .
+
+    # publishes Blazor project to the publish-folder (AOT: SpawnSceneAot defaults to true in the csproj).
+    # Default WasmDedup (on): the publish used -p:WasmDedup=false from 2026-10-06 because the single-threaded aot-instances
+    # step took 65-80 min on the ILGPU stack. SpawnDev.ILGPU 5.4.38 fixed that step (ArgumentMapper recursion, ~90 -> ~1.4 min),
+    # and WasmDedup=false is for non-production builds only (TJ, 2026-11-18): it makes dotnet.native.wasm ~53% larger.
     - name: Publish .NET Core Project
-      run: dotnet publish ./SpawnScene/ --nologo -c:Release --output publish -p:WasmDedup=false
+      run: |
+        ( while sleep 30; do echo "[mem] $(date +%T) $(free -m | awk '/Mem:/{printf "used %d/%d MB", $3, $2} /Swap:/{printf ", swap %d MB", $3}')  top: $(ps -eo rss=,comm= --sort=-rss | head -3 | awk '{printf "%s %d MB; ", $2, $1/1024}')"; done ) &
+        sampler=$!
+        dotnet publish ./SpawnScene/ --nologo -c:Release --output publish
+        status=$?
+        kill $sampler
+        exit $status
       
     # copy index.html to 404.html to serve the same file when a file is not found
     - name: copy index.html to 404.html

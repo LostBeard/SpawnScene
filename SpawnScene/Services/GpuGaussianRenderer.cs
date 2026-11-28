@@ -962,7 +962,8 @@ fn split_sh_rows(@builtin(workgroup_id) wg : vec3<u32>, @builtin(num_workgroups)
         _queue = nativeAccel.Queue
             ?? throw new InvalidOperationException("WebGPU queue is null");
 
-        _context = canvas.GetContext<GPUCanvasContext>("webgpu");
+        _context = canvas.GetContext<GPUCanvasContext>("webgpu")
+            ?? throw new InvalidOperationException("the canvas gave no WebGPU context (it already holds another context type)");
 
         using var navigator = SpawnJSRuntime.Instance.Get<Navigator>("navigator");
         using var gpu = navigator.Gpu;

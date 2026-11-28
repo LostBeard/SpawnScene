@@ -35,7 +35,6 @@ public class GaussianTrainer : IDisposable
     public event Action? OnIterationComplete;
 
     // Training hyperparameters
-    private float _learningRatePos = 0.001f;
     private float _learningRateColor = 0.005f;
     private float _learningRateOpacity = 0.01f;
     private float _learningRateScale = 0.005f;

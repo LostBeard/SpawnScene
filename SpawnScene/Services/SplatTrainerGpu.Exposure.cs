@@ -105,7 +105,7 @@ public sealed partial class SplatTrainerGpu
         WriteVec4(_exposureCfgBuf!, groups, slot, ExposureLr, ExposureGainsOnly ? 1f : 0f);
         Dispatch(_exposureAdam!, 1, 1, new[]
         {
-            Buf(0, _exposurePartials.GetGPUBuffer()!), Buf(1, _exposure.GetGPUBuffer()!),
+            Buf(0, _exposurePartials!.GetGPUBuffer()!), Buf(1, _exposure!.GetGPUBuffer()!),
             Buf(2, _exposureMoments!.GetGPUBuffer()!), Buf(3, _exposureSteps!.GetGPUBuffer()!), Buf(4, _exposureCfgBuf!),
         });
     }

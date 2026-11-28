@@ -1076,7 +1076,7 @@ public sealed partial class SplatTrainerGpu : IDisposable
         {
             // &deferkeys: no CPU wait. The sort, ranges and gradient scatter take the count from the GPU.
             LastOverflowed = false;
-            _radixSort!.SortIndirect(_keys!.GetGPUBuffer()!, _values!.GetGPUBuffer()!, _counter.GetGPUBuffer()!, _keyCapacity,
+            _radixSort!.SortIndirect(_keys!.GetGPUBuffer()!, _values!.GetGPUBuffer()!, _counter!.GetGPUBuffer()!, _keyCapacity,
                 Math.Min(32, keyBits), _gpuKeyCount!, _keyPeak!.GetGPUBuffer()!);
             await PhaseAsync("sort");
         }
@@ -1084,7 +1084,7 @@ public sealed partial class SplatTrainerGpu : IDisposable
         {
             // 4 bytes back to learn how many keys exist. A scalar, not bulk data. The readback maps behind
             // everything already submitted, so it needs no separate wait.
-            int[] counted = await _counter.CopyToHostAsync<int>(0, 1);
+            int[] counted = await _counter!.CopyToHostAsync<int>(0, 1);
             await PhaseAsync("emit+count");
             int keyCount = counted[0];
             if (DeferKeyCount && _keyPeak != null)

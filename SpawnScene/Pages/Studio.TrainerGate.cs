@@ -887,6 +887,8 @@ public partial class Studio
         var list = new List<SplatRasterizer.Splat2D>(n);
         Span<float> emptyRest = stackalloc float[SphericalHarmonics.RestFloatsPerSplat];
         emptyRest.Clear();
+        // Once, not per splat: a stackalloc in the loop grows the stack by 12 bytes per splat until the method returns (CA2014).
+        Span<float> dc = stackalloc float[3];
 
         for (int i = 0; i < n; i++)
         {
@@ -917,7 +919,7 @@ public partial class Studio
             if (!(det > 1e-20f)) continue;
             float invDet = 1f / det;
 
-            Span<float> dc = stackalloc float[3] { packed[o + 3], packed[o + 4], packed[o + 5] };
+            dc[0] = packed[o + 3]; dc[1] = packed[o + 4]; dc[2] = packed[o + 5];
             ReadOnlySpan<float> rest = shRest != null
                 ? shRest.AsSpan(i * SphericalHarmonics.RestFloatsPerSplat, SphericalHarmonics.RestFloatsPerSplat)
                 : emptyRest;
@@ -985,8 +987,6 @@ public partial class Studio
     async Task<bool> SsimGateAsync(
         SplatTrainerGpu trainer, SpawnDev.ILGPU.WebGPU.WebGPUAccelerator accel, float[] rendered)
     {
-        int frameFloats = GateWidth * GateHeight * 3;
-
         // Index 0 is a degraded copy, index 1 is the render itself. Using index 1 for the
         // identical case is what proves the target offset is applied: a shader that ignored it
         // would score both entries against slot 0 and the identical case would fail.

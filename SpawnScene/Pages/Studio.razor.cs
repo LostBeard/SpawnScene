@@ -44,8 +44,6 @@ public partial class Studio : IAsyncDisposable
     // Canvas sizing
     private int _canvasWidth = 960;
     private int _canvasHeight = 640;
-    private int _lastResizeWidth;
-    private int _lastResizeHeight;
 
     // Render loop
     private bool _renderLoopRunning;
@@ -133,11 +131,15 @@ public partial class Studio : IAsyncDisposable
         // Get WebGPU device for UI rendering
         var webGpuAccel = _gpuService.WebGPUAccelerator;
         var nativeAccel = webGpuAccel.NativeAccelerator;
-        _device = nativeAccel.NativeDevice;
-        _queue = nativeAccel.Queue;
+        // Same checks as the renderers: a missing device, queue or canvas context is named here, not a null deep in GameUI.
+        _device = nativeAccel.NativeDevice
+            ?? throw new InvalidOperationException("WebGPU native device is null");
+        _queue = nativeAccel.Queue
+            ?? throw new InvalidOperationException("WebGPU queue is null");
 
         using var canvas = _canvasRef.As<HTMLCanvasElement>();
-        _context = canvas.GetContext<GPUCanvasContext>("webgpu");
+        _context = canvas.GetContext<GPUCanvasContext>("webgpu")
+            ?? throw new InvalidOperationException("the canvas gave no WebGPU context (it already holds another context type)");
 
         using var navigator = _js.Get<Navigator>("navigator");
         using var gpu = navigator.Gpu;

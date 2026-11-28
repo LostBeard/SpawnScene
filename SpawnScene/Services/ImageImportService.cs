@@ -252,15 +252,17 @@ public class ImageImportService : IDisposable
     /// and the colours come back. A Source-backed device copy is released afterwards (it can be re-decoded).
     /// Features are at feature resolution (the caller scales them to the image, as for the managed path).
     /// </summary>
-    private async Task DetectOnDeviceAsync(ImportedImage img)
+    private async Task<List<ImageFeature>> DetectOnDeviceAsync(ImportedImage img)
     {
         var accel = _gpu.WebGPUAccelerator;
         await GpuImageOps.EnsureOnDeviceAsync(accel, img);
+        // Returned (and stored on img) rather than only set on img, so callers hold a non-null list they can prove.
+        List<ImageFeature> features;
         try
         {
             if (UseLearnedFeatures)
             {
-                img.Features = await _learned.ExtractAsync(img, img.GpuRgba!, img.Width, img.Height,
+                features = await _learned.ExtractAsync(img, img.GpuRgba!, img.Width, img.Height,
                     img.FeatureWidth, img.FeatureHeight);
                 // FAST/BRIEF too (at feature resolution, scaled to the image, with colours): once the learned features have
                 // fixed the poses, these triangulate the dense initial cloud (DenseTriangulation) - 1,024 learned keypoints
@@ -278,23 +280,25 @@ public class ImageImportService : IDisposable
             else
                 using (var grayDev = GpuImageOps.GrayscaleToDevice(accel, img.GpuRgba!,
                            img.Width, img.Height, img.FeatureWidth, img.FeatureHeight))
-                    img.Features = await _gpuDetector.DetectAsync(accel, grayDev.View, img.FeatureWidth, img.FeatureHeight);
+                    features = await _gpuDetector.DetectAsync(accel, grayDev.View, img.FeatureWidth, img.FeatureHeight);
+            img.Features = features;
             // Colours are sampled at IMAGE resolution after the caller's scale-back in the managed path; with the
             // capped decode the feature and image resolutions are the same, so sampling here is the same pixel.
             if (img.FeatureWidth == img.Width && img.FeatureHeight == img.Height)
-                await GpuImageOps.SampleFeatureColoursAsync(accel, img.GpuRgba!, img.Width, img.Height, img.Features);
+                await GpuImageOps.SampleFeatureColoursAsync(accel, img.GpuRgba!, img.Width, img.Height, features);
             else
             {
                 float sx = (float)img.Width / img.FeatureWidth, sy = (float)img.Height / img.FeatureHeight;
-                var scaled = img.Features.Select(f => new ImageFeature { X = f.X * sx, Y = f.Y * sy }).ToList();
+                var scaled = features.Select(f => new ImageFeature { X = f.X * sx, Y = f.Y * sy }).ToList();
                 await GpuImageOps.SampleFeatureColoursAsync(accel, img.GpuRgba!, img.Width, img.Height, scaled);
-                for (int i = 0; i < scaled.Count; i++) img.Features[i].PackedColor = scaled[i].PackedColor;
+                for (int i = 0; i < scaled.Count; i++) features[i].PackedColor = scaled[i].PackedColor;
             }
         }
         finally
         {
             if (img.Source != null) img.DisposeGpu();
         }
+        return features;
     }
 
     /// <summary>A photo's learned features with the photo turned 180 degrees (caller disposes).</summary>
@@ -466,11 +470,13 @@ public class ImageImportService : IDisposable
                     await Task.Yield();
 
                     if (onDevice)
-                        await DetectOnDeviceAsync(img);
+                        img.Features = await DetectOnDeviceAsync(img);
                     else if (UseLearnedFeatures)
                         img.Features = await DetectLearnedFromManagedAsync(img);
                     else
-                        img.Features = _detector.Detect(img.GrayPixels, img.FeatureWidth, img.FeatureHeight);
+                        img.Features = _detector.Detect(img.GrayPixels ?? throw new InvalidOperationException(
+                            $"{img.FileName}: no grayscale frame for the managed detector (set above for every photo not on the device)"),
+                            img.FeatureWidth, img.FeatureHeight);
 
                     // Scale feature coordinates back to full image resolution
                     if (img.FeatureWidth != img.Width)

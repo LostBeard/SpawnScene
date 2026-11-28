@@ -158,7 +158,7 @@ public sealed partial class SplatTrainerGpu
             Buf(2, _floaterHist!.GetGPUBuffer()!), Buf(3, _floaterCfgBuf!),
         });
         // CPU transfer: 23 histogram words.
-        uint[] h = await _floaterHist.CopyToHostAsync<uint>(0, 24);
+        uint[] h = await _floaterHist!.CopyToHostAsync<uint>(0, 24);
         return new FloaterReport(_floaterViews, h[..10], h[10..20].Select(x => x / 10.0).ToArray(), h[20], h[21], h[22] / 10.0,
             h[23] / 10.0);
     }

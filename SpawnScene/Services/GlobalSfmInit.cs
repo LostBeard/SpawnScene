@@ -823,6 +823,11 @@ public static class GlobalSfmInit
         // Rounds: converge, then reject observations whose angle to their point is far past the typical one (a
         // mismatch in a 2-3 view track cannot be outvoted inside its track - it only shows once the cameras settle),
         // and re-solve from where the previous round ended.
+        // 3x3 scratch for the Schur blocks and the re-triangulation, allocated ONCE: a stackalloc inside the round / iteration loops
+        // takes more stack every pass and frees none of it until the method returns (CA2014) - hundreds of LM iterations on
+        // WASM's small stack. Every use writes all 9 entries first (ObsBlock, Mul3, the H9 fill, A9.Clear()).
+        Span<double> B1 = stackalloc double[9], B2 = stackalloc double[9], Q = stackalloc double[9], H9 = stackalloc double[9];
+        Span<double> A9 = stackalloc double[9];
         for (; round < 6; round++)
         {
         roundsRun++;
@@ -893,7 +898,6 @@ public static class GlobalSfmInit
                     rhs[i * 3] += hg * sx; rhs[i * 3 + 1] += hg * sy; rhs[i * 3 + 2] += hg * sz;
                 }
             }
-            Span<double> B1 = stackalloc double[9], B2 = stackalloc double[9], Q = stackalloc double[9], H9 = stackalloc double[9];
             for (int j = 0; j < np; j++)
             {
                 var list = pointObs[j];
@@ -993,7 +997,6 @@ public static class GlobalSfmInit
             // observations still at large angles: MEASURED 2026-09-29, with rejection permanent the CLEAN Truck tracks lost
             // 6,353 of 30,000 observations in round 0. Retired points (fewer than two inliers, so the solve left them
             // behind) are first re-triangulated from all their bearings: min sum |(I - v v^T)(X - C)|^2.
-            Span<double> A9 = stackalloc double[9];
             for (int j = 0; j < np; j++)
             {
                 if (live[j] >= 2 || pointObs[j].Count < 2) continue;

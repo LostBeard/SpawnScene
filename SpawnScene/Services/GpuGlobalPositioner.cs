@@ -746,7 +746,7 @@ public sealed class GpuGlobalPositioner : IDisposable
                 }
                 EnqueueDampedStep(lambda);
                 k.CandCam(_dim, _c.View, _step!.View, _cn!.View);
-                k.PointBacksub(_np, _pStart.View, _pObs.View, _oc.View, _ob.View, _ps!.View, _step.View, _x.View, _xn!.View, _sc!.View);
+                k.PointBacksub(_np, _pStart!.View, _pObs!.View, _oc.View, _ob!.View, _ps!.View, _step.View, _x.View, _xn!.View, _sc!.View);
                 k.Project(_no, _oc.View, _op.View, _v.View, _cn.View, _xn.View, _dn!.View);
                 var (newCost, failed) = await CostAsync(_cn, _xn, _dn);
                 if (failed)
@@ -776,9 +776,9 @@ public sealed class GpuGlobalPositioner : IDisposable
             // Re-select the inliers from all observations (GlobalSfmInit's rule), retired points re-triangulated first.
             k.ClearInt(GlobalSfmInit.AngleBins, _hist!.View);
             k.ClearInt(4, _counts!.View);
-            k.Retriangulate(_np, _pStart.View, _pObs.View, _oc.View, _v.View, _c.View, _live!.View, _x.View);
-            k.Angle(_no, _oc.View, _op.View, _v.View, _c.View, _x.View, _off.View, _ang!.View, _hist.View);
-            k.Median(1, _hist.View, _sc.View);
+            k.Retriangulate(_np, _pStart!.View, _pObs!.View, _oc.View, _v.View, _c.View, _live!.View, _x.View);
+            k.Angle(_no, _oc.View, _op.View, _v.View, _c.View, _x.View, _off!.View, _ang!.View, _hist.View);
+            k.Median(1, _hist.View, _sc!.View);
             double limit = GlobalSfmInit.InlierLimit((await ReadScalarsAsync())[S_MEDIAN]);
             k.Select(_np, _pStart.View, _pObs.View, _ang.View, _off.View, _live.View, _counts.View, limit);
             var counts = await ReadCountsAsync();

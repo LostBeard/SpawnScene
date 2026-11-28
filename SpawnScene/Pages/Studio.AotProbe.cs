@@ -18,7 +18,10 @@ public partial class Studio
     static void ProbeLauncherSink<TBody>(object target, AcceleratorStream stream, LongIndex1D n, TBody body) where TBody : struct { }
 
     /// <summary>A grid-stride body's shape: a struct holding an int view (as ILGPU.Algorithms' InitializerImplementation).</summary>
+    // Only ever used as a TYPE (SizeOf, the kernel signature) - never built in C#, so View is never assigned (CS0649 by design).
+#pragma warning disable CS0649
     struct ProbeBody { public ArrayView1D<int, Stride1D.Dense> View; public int Value; }
+#pragma warning restore CS0649
 
     static void ProbeBodyKernel(Index1D i, ProbeBody b) => b.View[i] = b.Value;
 

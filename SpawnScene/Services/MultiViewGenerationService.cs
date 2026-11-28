@@ -1336,7 +1336,11 @@ public class MultiViewGenerationService
         float[]? refDepthData = null;
         if (refDepthResult != null)
         {
-            try { refDepthData = await refDepthResult.RawDepthGpu!.CopyToHostAsync<float>(0, refDepthResult.RawDepthGpu.Length); }
+            try
+            {
+                var raw = refDepthResult.RawDepthGpu ?? throw new InvalidOperationException("reference depth has no raw device buffer");
+                refDepthData = await raw.CopyToHostAsync<float>(0, raw.Length);
+            }
             catch { Console.WriteLine("[MultiView] Reference depth readback failed"); }
         }
 
@@ -2866,7 +2870,11 @@ public class MultiViewGenerationService
         int extW = extDepth.Width, extH = extDepth.Height;
 
         float[] extDepthData;
-        try { extDepthData = await extDepth.RawDepthGpu!.CopyToHostAsync<float>(0, extDepth.RawDepthGpu.Length); }
+        try
+        {
+            var raw = extDepth.RawDepthGpu ?? throw new InvalidOperationException("extension depth has no raw device buffer");
+            extDepthData = await raw.CopyToHostAsync<float>(0, raw.Length);
+        }
         catch { return 1.0f; }
 
         float refRange = refDepth.MaxDepth - refDepth.MinDepth;
@@ -3108,7 +3116,7 @@ public class MultiViewGenerationService
                 poolMet.Add(zCam);
             }
         }
-        float gA = 1f, gB = 0f;
+        float gA = 1f;
         bool gFitted = MvsGeometricFusion.TryFitScaleOnly(poolRaw, poolMet, out float gAOnly);
         if (gFitted) gA = gAOnly;
         float spread = 0f;

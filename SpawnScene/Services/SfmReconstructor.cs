@@ -360,7 +360,7 @@ public class SfmReconstructor
                 var cInlierMatches = candidatePair.Matches.Where((_, i) => mask[i]).ToList();
                 var (Rc, tc) = RecoverPose(Ec, images[cIdxA].Features, images[cIdxB].Features,
                     cInlierMatches, fx, cx, cy);
-                if (Rc == null) continue;
+                if (Rc == null || tc == null) continue;   // RecoverPose returns both or neither
 
                 // Triangulate and measure 3D quality
                 Points3D.Clear();
@@ -411,7 +411,7 @@ public class SfmReconstructor
                 }
             }
 
-            if (R == null || inlierMatches == null || bestInitialResults == null)
+            if (R == null || t == null || inlierMatches == null || bestInitialResults == null)
             {
                 Status = "Failed — no candidate pair produced valid 3D structure";
                 OnStateChanged?.Invoke();
@@ -601,7 +601,7 @@ public class SfmReconstructor
 
                     var (Rnew, tnew) = RecoverPose(Enew, images[pairIdxA].Features,
                         images[pairIdxB].Features, inlierNew, fx, cx, cy);
-                    if (Rnew == null) continue;
+                    if (Rnew == null || tnew == null) continue;
 
                     // Basic sanity: det(R) ≈ 1 (orthogonalization should ensure this)
                     double detRnew = LinearAlgebra.Det3x3(Rnew);
@@ -826,7 +826,7 @@ public class SfmReconstructor
 
                             var (Rnew, tnew) = RecoverPose(Enew, images[pairIdxA].Features,
                                 images[pairIdxB].Features, inlierNew, fx, cx, cy);
-                            if (Rnew == null) continue;
+                            if (Rnew == null || tnew == null) continue;
 
                             double scale = EstimateScale(images, pairIdxA, pairIdxB, knownIsA,
                                 knownIdx, newIdx, inlierNew, Rnew, tnew, poseR, poseT,
@@ -1586,7 +1586,7 @@ public class SfmReconstructor
                     }
 
                     var (pnpR, pnpT, pnpInliers) = await _gpuKernels!.SolvePnPAsync(pnp2D, pnp3D, pts2D.Count);
-                    if (pnpR == null || pnpInliers < 6) continue;
+                    if (pnpR == null || pnpT == null || pnpInliers < 6) continue;
 
                     var finalR = new double[3, 3];
                     var finalT = new double[3];
@@ -2407,65 +2407,6 @@ public class SfmReconstructor
 
         if (before != Points3D.Count)
             Log($"[SfM] Removed {before - Points3D.Count} outlier points (IQR filter)");
-    }
-
-    /// <summary>
-    /// Simplified bundle adjustment: refine 3D point positions by minimizing
-    /// reprojection error. (Full BA would also refine cameras.)
-    /// </summary>
-    private void SimpleBundleAdjust(
-        IReadOnlyList<ImportedImage> images, int idxA, int idxB,
-        List<FeatureMatch> matches, float fx, float cx, float cy,
-        double[,] R, double[] t)
-    {
-        if (Points3D.Count == 0) return;
-
-        // Simple gradient descent on point positions
-        float learningRate = 0.001f;
-        int iterations = 10;
-
-        for (int iter = 0; iter < iterations; iter++)
-        {
-            float totalError = 0;
-            int count = 0;
-
-            for (int i = 0; i < Points3D.Count && i < matches.Count; i++)
-            {
-                var pt = Points3D[i];
-                var fA = images[idxA].Features[matches[i].IndexA];
-                var fB = images[idxB].Features[matches[i].IndexB];
-
-                // Reproject to camera A (identity)
-                if (pt.Position.Z > 0.01f)
-                {
-                    float projX1 = fx * pt.Position.X / pt.Position.Z + cx;
-                    float projY1 = fx * pt.Position.Y / pt.Position.Z + cy;
-                    float errX1 = projX1 - fA.X;
-                    float errY1 = projY1 - fA.Y;
-                    totalError += errX1 * errX1 + errY1 * errY1;
-                    count++;
-                }
-
-                // Reproject to camera B
-                var ptB = TransformPoint(pt.Position, R, t);
-                if (ptB.Z > 0.01f)
-                {
-                    float projX2 = fx * ptB.X / ptB.Z + cx;
-                    float projY2 = fx * ptB.Y / ptB.Z + cy;
-                    float errX2 = projX2 - fB.X;
-                    float errY2 = projY2 - fB.Y;
-                    totalError += errX2 * errX2 + errY2 * errY2;
-                    count++;
-                }
-            }
-
-            if (count > 0)
-            {
-                float rmsError = MathF.Sqrt(totalError / count);
-                if (iter == 0 || iter == iterations - 1)
-                    Log($"[SfM] BA iter {iter}: RMS reprojection error = {rmsError:F2} px");
-            }
-        }
     }
 
     // --- Utility Methods ---

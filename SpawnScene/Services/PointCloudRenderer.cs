@@ -43,7 +43,6 @@ public class PointCloudRenderer : IDisposable
     private static readonly GPUCommandBuffer[] _submitArray = new GPUCommandBuffer[1];
     private bool _running;
     private bool _disposed;
-    private double _lastTimestamp;
     private ActionCallback<double>? _rafCallback;
 
     // Orbit camera
@@ -61,7 +60,6 @@ public class PointCloudRenderer : IDisposable
     private const int FloatsPerVertex = 8;
     private const int BytesPerVertex = FloatsPerVertex * 4;
     private float _pointSize = 0.02f;
-    private bool _logMvpOnce = true;
 
     public bool IsInitialized { get; private set; }
     public int PointCount => _pointCount;
@@ -89,7 +87,8 @@ public class PointCloudRenderer : IDisposable
         _queue = nativeAccel.Queue
             ?? throw new InvalidOperationException("WebGPU queue is null");
 
-        _context = canvas.GetContext<GPUCanvasContext>("webgpu");
+        _context = canvas.GetContext<GPUCanvasContext>("webgpu")
+            ?? throw new InvalidOperationException("the canvas gave no WebGPU context (it already holds another context type)");
 
         using var navigator = _js.Get<Navigator>("navigator");
         using var gpu = navigator.Gpu;
@@ -321,7 +320,6 @@ public class PointCloudRenderer : IDisposable
     {
         if (_running) return;
         _running = true;
-        _lastTimestamp = 0;
         _rafCallback ??= new ActionCallback<double>(OnAnimationFrame);
         RequestFrame();
     }

@@ -872,12 +872,12 @@ public class GpuSplatSorter : IDisposable
                 cullParams.LodPageNodes = _lodPageNodes;
                 cullParams.LodChunkCount = _lodChunkCount;
                 _lodWant!.View.SubView(0, _lodChunkCount + _lodPages).MemSetToZero();
-                _cullDistanceLodPagedKernel(_splatCount, _packedDataBuf.View, _distanceBuf!.View, _indicesBuf.View,
+                _cullDistanceLodPagedKernel(_splatCount, _packedDataBuf!.View, _distanceBuf!.View, _indicesBuf.View,
                     _lodParent.View, _lodBounds!.View, _lodSize!.View, _lodDrawnCount.View, _lodChildChunk!.View,
                     _lodChunkPage!.View, _lodWant.View, cullParams);
             }
             else
-            _cullDistanceLodKernel(_splatCount, _packedDataBuf.View, _distanceBuf!.View, _indicesBuf.View,
+            _cullDistanceLodKernel(_splatCount, _packedDataBuf!.View, _distanceBuf!.View, _indicesBuf.View,
                 _lodParent.View, _lodBounds!.View, _lodSize!.View, _lodDrawnCount.View, cullParams);
         }
         else if (_compactRows != null)

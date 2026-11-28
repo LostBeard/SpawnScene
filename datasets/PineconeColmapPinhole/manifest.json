@@ -1,6 +1,6 @@
 {
   "name": "PineconeColmapPinhole",
-  "source": "F:\\Downloads\\spawnscene-samples\\colmap_pinecone_pinhole\\undistorted",
+  "source": "E:\\Downloads\\spawnscene-samples\\colmap_pinecone_pinhole\\undistorted",
   "imageDir": "images",
   "images": [
     "001.jpg",

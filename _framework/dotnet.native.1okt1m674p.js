@@ -6301,6 +6301,7 @@ var _mono_aot_Microsoft_Extensions_Options_get_method = Module['_mono_aot_Micros
 var _mono_aot_Microsoft_Extensions_Primitives_get_method = Module['_mono_aot_Microsoft_Extensions_Primitives_get_method'] = (a0) => (_mono_aot_Microsoft_Extensions_Primitives_get_method = Module['_mono_aot_Microsoft_Extensions_Primitives_get_method'] = wasmExports['mono_aot_Microsoft_Extensions_Primitives_get_method'])(a0);
 var _mono_aot_Microsoft_JSInterop_get_method = Module['_mono_aot_Microsoft_JSInterop_get_method'] = (a0) => (_mono_aot_Microsoft_JSInterop_get_method = Module['_mono_aot_Microsoft_JSInterop_get_method'] = wasmExports['mono_aot_Microsoft_JSInterop_get_method'])(a0);
 var _mono_aot_SpawnDev_BackgroundServices_get_method = Module['_mono_aot_SpawnDev_BackgroundServices_get_method'] = (a0) => (_mono_aot_SpawnDev_BackgroundServices_get_method = Module['_mono_aot_SpawnDev_BackgroundServices_get_method'] = wasmExports['mono_aot_SpawnDev_BackgroundServices_get_method'])(a0);
+var _mono_aot_SpawnDev_Blazor_BootRecovery_get_method = Module['_mono_aot_SpawnDev_Blazor_BootRecovery_get_method'] = (a0) => (_mono_aot_SpawnDev_Blazor_BootRecovery_get_method = Module['_mono_aot_SpawnDev_Blazor_BootRecovery_get_method'] = wasmExports['mono_aot_SpawnDev_Blazor_BootRecovery_get_method'])(a0);
 var _sinf = Module['_sinf'] = (a0) => (_sinf = Module['_sinf'] = wasmExports['sinf'])(a0);
 var _cosf = Module['_cosf'] = (a0) => (_cosf = Module['_cosf'] = wasmExports['cosf'])(a0);
 var _powf = Module['_powf'] = (a0, a1) => (_powf = Module['_powf'] = wasmExports['powf'])(a0, a1);

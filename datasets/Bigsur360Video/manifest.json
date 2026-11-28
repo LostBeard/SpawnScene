@@ -1,0 +1,10 @@
+{
+  "name": "Bigsur360Video",
+  "source": "D:\\users\\tj\\Projects\\_data360",
+  "imageDir": "bigsur_video",
+  "video": "bigsur_video/bigsur360_4k.mp4",
+  "videoFrames": 12,
+  "videoCandidates": 1,
+  "images": [],
+  "_note": "A 360 (equirectangular 2:1) clip for the in-browser 360 import: 80 consecutive Big Sur frames (HF Jamesbass/bigsur-360-colmap, CC BY 4.0, credit 'Big Sur Cliff - 360 Drone COLMAP Reconstruction + Gaussian Splat' by Jamesbass) encoded 3840x1920 H.264 at 10 fps (8 s) with ffmpeg; mounted from _data360/bigsur_video (outside the repo). Each chosen frame becomes Ring10 views on the GPU (Equirect360Converter)."
+}

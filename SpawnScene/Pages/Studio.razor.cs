@@ -552,6 +552,11 @@ public partial class Studio : IAsyncDisposable
         {
             await RunInpaintParityAsync();
         }
+        else if (mode == "kornia-parity")
+        {
+            // The learned matcher's graphs on WebGPU vs onnxruntime (Studio.KorniaParity.cs).
+            await RunKorniaParityAsync();
+        }
         else if (mode == "samples")
         {
             // The catalog's "try a sample" path: &name=<folder> into a new project, as the button does (Studio.Projects).

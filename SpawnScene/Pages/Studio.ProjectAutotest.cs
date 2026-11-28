@@ -80,7 +80,28 @@ public partial class Studio
             if (AutotestFillSetting) settings.FillUnseen = true;
             var project = await _projectService.CreateProjectAsync($"autotest {datasetName} {DateTime.Now:MMdd-HHmmss}", settings);
             var t0 = DateTime.UtcNow;
-            if (video != null)
+            if (video == null && manifest?.Pick == true)
+            {
+                // The USER path for photos: every image picked into the real <input type=file> at once (OnFileSelected).
+                _projects = await _projectService.ListProjectsAsync();
+                _activeProject = _projects.First(p => p.Id == project.Id);
+                _state = StudioState.ProjectDetail;
+                BuildProjectDetailUI();
+                _fileSelectedDone = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                Console.WriteLine($"[Dataset] PICK-FILE input[type=file][accept^=\"image/*\"]|" +
+                    string.Join(";", names.Select(n => $"{imageDir}/{n}")));
+                var pickedPhotos = await Task.WhenAny(_fileSelectedDone.Task, Task.Delay(TimeSpan.FromMinutes(30)));
+                _fileSelectedDone = null;
+                _projects = await _projectService.ListProjectsAsync();
+                var storedPhotos = _projects.First(p => p.Id == project.Id);
+                if (pickedPhotos is not Task<bool> || storedPhotos.Sources.Count < 2)
+                {
+                    Console.WriteLine($"[Dataset] FAIL: the picked photos gave {storedPhotos.Sources.Count} sources");
+                    return;
+                }
+                names = storedPhotos.Sources.Select(s => s.FileName).ToList();
+            }
+            else if (video != null)
             {
                 if (!VideoFrameCountGiven && manifest!.VideoFrames > 0) VideoFrameCount = manifest.VideoFrames;
                 _projects = await _projectService.ListProjectsAsync();
@@ -100,7 +121,7 @@ public partial class Studio
                 }
                 names = stored.Sources.Select(s => s.FileName).ToList();
             }
-            foreach (var name in video != null ? Enumerable.Empty<string>() : names)
+            foreach (var name in video != null || manifest?.Pick == true ? Enumerable.Empty<string>() : names)
             {
                 using var photo = await FetchBlobAsync($"{imageDir}/{name}");
                 // Real size, as the file picker records it; the bitmap's pixels are never read here.

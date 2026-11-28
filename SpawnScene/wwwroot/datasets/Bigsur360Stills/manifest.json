@@ -1,0 +1,21 @@
+{
+  "name": "Bigsur360Stills",
+  "source": "D:\\users\\tj\\Projects\\_data360",
+  "imageDir": "bigsur_wide/images",
+  "pick": true,
+  "images": [
+    "bigsur_0706_003231.jpg",
+    "bigsur_0706_004154.jpg",
+    "bigsur_0706_005063.jpg",
+    "bigsur_0706_005989.jpg",
+    "bigsur_0706_006926.jpg",
+    "bigsur_0706_007833.jpg",
+    "bigsur_0706_008760.jpg",
+    "bigsur_0706_009683.jpg",
+    "bigsur_0706_010614.jpg",
+    "bigsur_0706_011531.jpg",
+    "bigsur_0706_012462.jpg",
+    "bigsur_0706_013397.jpg"
+  ],
+  "_note": "12 wide-baseline 8K equirectangular stills (the frames of Bigsur360Views; HF Jamesbass/bigsur-360-colmap, CC BY 4.0, credit 'Big Sur Cliff - 360 Drone COLMAP Reconstruction + Gaussian Splat' by Jamesbass), PICKED into the real file input so OnFileSelected turns each 2:1 photo into its Ring10 views on the GPU. Mounted from _data360/bigsur_wide/images."
+}

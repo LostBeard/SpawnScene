@@ -825,6 +825,12 @@ public class ImageImportService : IDisposable
         /// </summary>
         public string Rig { get; set; } = "";
 
+        /// <summary>
+        /// The project autotest picks the images into the real file input (as a user does: OnFileSelected - e.g. a 2:1 photo is turned
+        /// into its Ring10 views there) instead of storing them by URL.
+        /// </summary>
+        public bool Pick { get; set; }
+
         /// <summary>Candidate frames scored per slot; the sharpest is kept. 0 = 3.</summary>
         public int VideoCandidates { get; set; }
     }

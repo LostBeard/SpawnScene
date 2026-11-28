@@ -1238,6 +1238,7 @@ public partial class Studio
         _statusMessage = $"Loading {e.FileCount} image(s)...";
         BuildProjectDetailUI();
 
+        Equirect360Converter? converter360 = null;   // made on the first 2:1 photo; its GPU buffers are reused for the rest
         try
         {
             foreach (var file in e.GetMultipleFiles(2000))
@@ -1266,6 +1267,22 @@ public partial class Studio
                     Console.WriteLine($"[Studio] Image decode failed: {ex2.Message}");
                 }
 
+                // A 2:1 photo is a 360 panorama: stored as its Ring10 views (GPU, Equirect360Converter), each with its rig, so SfM and
+                // RigCompletion can place every direction of it - one equirect picture is no pinhole view SfM could use.
+                if (Equirect360Converter.Is360(width, height))
+                {
+                    _statusMessage = $"Converting 360 photo {name}...";
+                    BuildProjectDetailUI();
+                    converter360 ??= new Equirect360Converter(_gpuService);
+                    using var bitmap = await _js.CallAsync<Blob, ImageBitmap>("createImageBitmap", picked);
+                    string stem = System.IO.Path.GetFileNameWithoutExtension(name);
+                    foreach (var v in await converter360.ConvertAsync(bitmap, width, height, stem))
+                        using (v.Jpeg)
+                            await _projectService.AddSourceAsync(_activeProject.Id, v.Name, v.Jpeg, v.Size, v.Size, v.Rig);
+                    Console.WriteLine($"[Studio] 360 photo {name} ({width}x{height}): {EquirectProjection.Ring10.Count} views saved as sources");
+                    continue;
+                }
+
                 await _projectService.AddSourceAsync(_activeProject.Id, name, picked, width, height);
                 Console.WriteLine($"[Studio] Saved source: {name} ({picked.Size / 1024}KB)");
             }
@@ -1281,7 +1298,11 @@ public partial class Studio
             BuildProjectDetailUI();
             Console.WriteLine($"[Studio] Error loading images: {ex}");
         }
-        finally { _fileSelectedDone?.TrySetResult(true); }
+        finally
+        {
+            converter360?.Dispose();
+            _fileSelectedDone?.TrySetResult(true);
+        }
     }
 
     /// <summary>Set by the video project autotest; OnFileSelected completes it when the picked files are stored.</summary>

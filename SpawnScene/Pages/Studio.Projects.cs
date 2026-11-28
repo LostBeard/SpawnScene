@@ -1319,7 +1319,9 @@ public partial class Studio
             string stem = System.IO.Path.GetFileNameWithoutExtension(fileName);
             foreach (var f in frames)
                 using (f.Jpeg)
-                    await _projectService.AddSourceAsync(_activeProject.Id, $"{stem}_{f.Name}", f.Jpeg, f.Width, f.Height);
+                    // A 360 clip's views carry their rig; the frame id gets the clip's name so two clips in one project never share one.
+                    await _projectService.AddSourceAsync(_activeProject.Id, $"{stem}_{f.Name}", f.Jpeg, f.Width, f.Height,
+                        f.Rig == null ? null : f.Rig with { FrameId = $"{stem}_{f.Rig.FrameId}" });
             Console.WriteLine($"[Studio] {fileName}: {frames.Count} frames saved as sources in {sw.Elapsed.TotalSeconds:F1}s");
         }
         finally

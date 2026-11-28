@@ -733,6 +733,8 @@ public class ImageImportService : IDisposable
                     GpuRgba = rgbaDev,
                     FeatureWidth = featureWidth,
                     FeatureHeight = featureHeight,
+                    // A 360 clip's views carry their rig (RigCompletion poses the ones SfM cannot place).
+                    Rig = videoFrames != null ? videoFrames[fi].Rig : null,
                 };
 
                 Status = $"Detecting features in {fileName} ({fi + 1}/{imageNames.Count})...";

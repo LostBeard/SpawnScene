@@ -29,7 +29,8 @@ public sealed class VideoFrameExtractor
 
     /// <summary>One chosen frame: a file-like name, the JPEG as a JS Blob (never .NET bytes; the receiver owns and disposes it), size,
     /// its time in the clip, and its sharpness score.</summary>
-    public sealed record Frame(string Name, Blob Jpeg, int Width, int Height, double TimeSeconds, double Sharpness);
+    public sealed record Frame(string Name, Blob Jpeg, int Width, int Height, double TimeSeconds, double Sharpness,
+        RigCompletion.RigView? Rig = null);
 
     /// <summary>
     /// An object URL for a file the user picked (by name, from any file input on the page), so a video is decoded
@@ -96,6 +97,10 @@ public sealed class VideoFrameExtractor
             int w = Math.Max(2, (int)Math.Round(W * s)), h = Math.Max(2, (int)Math.Round(H * s));
             using var canvas = new OffscreenCanvas(w, h);
             using var ctx = canvas.Get2DContext();
+            // A 2:1 clip is 360 (equirectangular): each chosen frame becomes its Ring10 pinhole views on the GPU (Equirect360Converter),
+            // each carrying its rig, instead of one picture SfM could not use (Plans/360-in-browser-import.md).
+            bool is360 = Equirect360Converter.Is360(W, H);
+            using var converter = is360 ? new Equirect360Converter(_gpu) : null;
             // Sharpness is judged at <= 480 px on the long side: cheap, and blur shows at any scale.
             double ss = Math.Min(1.0, 480.0 / Math.Max(w, h));
             int sw = Math.Max(8, (int)Math.Round(w * ss)), sh = Math.Max(8, (int)Math.Round(h * ss));
@@ -136,9 +141,17 @@ public sealed class VideoFrameExtractor
                 // The winner's own sums identify the frame for the "decoder is not seeking" check below.
                 signatures.Add((r[3 * best], r[3 * best + 1], r[3 * best + 2]));
                 if (best != cand - 1) await SeekAsync(video, bestT);   // the last candidate is already on screen
-                ctx.DrawImage(video, 0, 0, w, h);
-                var jpeg = await canvas.ConvertToBlob(new ConvertToBlobOptions { Type = "image/jpeg", Quality = 0.95f });
-                frames.Add(new Frame($"frame_{k + 1:D4}.jpg", jpeg, w, h, bestT, bestS));
+                if (converter != null)
+                {
+                    foreach (var v in await converter.ConvertAsync(video, W, H, $"frame_{k + 1:D4}"))
+                        frames.Add(new Frame(v.Name, v.Jpeg, v.Size, v.Size, bestT, bestS, v.Rig));
+                }
+                else
+                {
+                    ctx.DrawImage(video, 0, 0, w, h);
+                    var jpeg = await canvas.ConvertToBlob(new ConvertToBlobOptions { Type = "image/jpeg", Quality = 0.95f });
+                    frames.Add(new Frame($"frame_{k + 1:D4}.jpg", jpeg, w, h, bestT, bestS));
+                }
                 progress?.Invoke(k + 1, count);
             }
 
@@ -146,7 +159,7 @@ public sealed class VideoFrameExtractor
             // pipeline one picture 126 times (every pair matches completely and SfM runs out of memory).
             int same = 0;
             for (int i = 1; i < signatures.Count; i++) if (signatures[i] == signatures[i - 1]) same++;
-            if (frames.Count > 2 && same > frames.Count / 2)
+            if (signatures.Count > 2 && same > signatures.Count / 2)
                 throw new InvalidOperationException($"video frame extraction returned the same picture {same + 1} times - seeking did not update the frame");
             return frames;
         }

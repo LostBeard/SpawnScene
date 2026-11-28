@@ -1,0 +1,49 @@
+"""Map a 360 video run's frame names (frame_NNNN_<view>.jpg) back to the stills the clip was made from, so compare_pano_poses.py can
+score them against COLMAP. The clip (_data360/bigsur_video/bigsur360_4k.mp4) is the sorted stills, 0.1 s each; with one candidate per
+slot the extractor took slot k at t = dur * (k + 0.5) / count, i.e. still floor(10 t).
+
+    python tools/map_video360_frames.py <our_colmap_dir> <stills dir> <count> <duration s> <out_dir>
+
+Writes <out_dir>/images.txt (renamed) and <out_dir>/rig.json (Ring10 for every mapped frame)."""
+import json
+import math
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(__file__))
+
+colmap_dir, stills_dir, count, dur, out_dir = sys.argv[1], sys.argv[2], int(sys.argv[3]), float(sys.argv[4]), sys.argv[5]
+stills = sorted(f[:-4] for f in os.listdir(stills_dir) if f.lower().endswith(".jpg"))
+name_of = {}
+for k in range(count):
+    t = dur * (k + 0.5) / count
+    name_of[f"frame_{k + 1:04d}"] = stills[min(len(stills) - 1, int(math.floor(t * 10)))]
+
+os.makedirs(out_dir, exist_ok=True)
+lines = open(os.path.join(colmap_dir, "images.txt"), encoding="utf-8").read().split("\n")
+out = []
+for ln in lines:
+    parts = ln.split()
+    m = re.match(r"^(?:.*_)?(frame_\d{4})_([a-z0-9]+)\.jpg$", parts[-1]) if len(parts) >= 10 else None
+    if m:   # frame_NNNN_<view>.jpg, optionally behind the clip's name (the user path prefixes it: <clip>_frame_NNNN_<view>.jpg)
+        parts[-1] = f"{name_of[m.group(1)]}_{m.group(2)}.jpg"
+        ln = " ".join(parts)
+    out.append(ln)
+open(os.path.join(out_dir, "images.txt"), "w", encoding="utf-8").write("\n".join(out))
+
+
+def view_rotation(heading_deg, pitch_deg):   # EquirectProjection.ViewRotation
+    h, p = math.radians(heading_deg), math.radians(pitch_deg)
+    fwd = [math.cos(p) * math.sin(h), -math.sin(p), math.cos(p) * math.cos(h)]
+    right = [math.cos(h), 0.0, -math.sin(h)]
+    down = [fwd[1] * right[2] - fwd[2] * right[1], fwd[2] * right[0] - fwd[0] * right[2], fwd[0] * right[1] - fwd[1] * right[0]]
+    return right + down + fwd
+
+
+ring10 = {f"h{k * 45:03d}": view_rotation(k * 45, 0) for k in range(8)}
+ring10["up"] = view_rotation(0, 90)
+ring10["down"] = view_rotation(0, -90)
+rig = {"fov": 90.0, "views": "ring10", "frames": {name_of[f]: ring10 for f in name_of}}
+json.dump(rig, open(os.path.join(out_dir, "rig.json"), "w"), indent=0)
+print("mapped", len(name_of), "frames:", ", ".join(f"{k}->{v}" for k, v in list(name_of.items())[:3]), "...")

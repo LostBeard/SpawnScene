@@ -164,7 +164,17 @@ const closeTab = (id) => new Promise(res =>
         // the extension, so the app's video/* gate is exercised too (Research/video-path-audit-2026-10-08.md).
         const { selector, file } = pendingPick;
         pendingPick = null;
-        const full = path.resolve(__dirname, '..', 'SpawnScene', 'wwwroot', file);
+        let full = path.resolve(__dirname, '..', 'SpawnScene', 'wwwroot', file);
+        // A dataset whose files live outside the repo (manifest "source" + "imageDir", mounted by _spa_server.js - e.g. the 360 clip in
+        // _data360/bigsur_video) is picked from that source, as the server serves it.
+        const ds = file.match(/^datasets\/([^/]+)\/(.+)$/);
+        if (!require('fs').existsSync(full) && ds) {
+          try {
+            const m = JSON.parse(require('fs').readFileSync(path.resolve(__dirname, '..', 'SpawnScene', 'wwwroot', 'datasets', ds[1], 'manifest.json'), 'utf8'));
+            if (m.source && m.imageDir && ds[2].startsWith(m.imageDir + '/')) full = path.join(m.source, ds[2]);
+          } catch { /* fall through to the error below */ }
+        }
+        if (!require('fs').existsSync(full)) console.log(`[harness] PICK-FILE: ${file} not found (looked at ${full})`);
         const doc = await send('DOM.getDocument', { depth: -1 });
         const q = await send('DOM.querySelector', { nodeId: doc.result.root.nodeId, selector });
         if (!q.result || !q.result.nodeId) console.log(`[harness] PICK-FILE: no element for ${selector}`);

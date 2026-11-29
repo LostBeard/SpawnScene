@@ -26,7 +26,9 @@ public sealed partial class SplatTrainerGpu
     /// <summary>Keys a checkpoint bucket spans (two 32-lane chunks).</summary>
     const int TbwdBucket = 64;
 
-    GPUComputePipeline? _rasterForwardT, _rasterBackwardT;
+    GPUComputePipeline? _rasterForwardT, _rasterBackwardT, _bucketBasePipe;
+    MemoryBuffer1D<uint, Stride1D.Dense>? _bucketBase;              // per tile: first checkpoint slot (prefix of buckets); [tiles] = total
+    GPUBuffer? _bucketCfg;
     MemoryBuffer1D<float, Stride1D.Dense>? _ckptEven, _ckptOdd;   // vec4 (T, R, G, B) per pixel per bucket, by slot parity
     MemoryBuffer1D<float, Stride1D.Dense>? _ctot;                 // 3 per pixel: the splats' colour sum(T a c), no background
     bool _tbwdBuilt, _tbwdFrame, _tbwdFallbackSaid, _tbwdTooBigSaid;
@@ -48,6 +50,8 @@ public sealed partial class SplatTrainerGpu
         }
         _rasterForwardT = MakePipeline(TransposedForwardSource(SplatTrainerShaders.RasterForward), "raster_forward");
         _rasterBackwardT = MakePipeline(TransposedBackwardWgsl, "raster_backward_t");
+        _bucketBasePipe = MakePipeline(BucketBaseWgsl, "bucket_base");
+        _bucketCfg ??= _device!.CreateBuffer(new GPUBufferDescriptor { Size = 16, Usage = GPUBufferUsage.Uniform | GPUBufferUsage.CopyDst });
         _tbwdBuilt = true;
         Console.WriteLine($"[Trainer] tbwd: transposed backward built (subgroup size {minSize}-{(accel.Device as WebGPUILGPUDevice)?.SubgroupMaxSize})");
     }
@@ -90,19 +94,36 @@ public sealed partial class SplatTrainerGpu
         }
         long ctot = (long)_width * _height * 3;
         if (_ctot == null || _ctot.Length < ctot) { _ctot?.Dispose(); _ctot = accel.Allocate1D<float>(ctot); }
+        int tiles = _tilesX * _tilesY;
+        if (_bucketBase == null || _bucketBase.Length < tiles + 1) { _bucketBase?.Dispose(); _bucketBase = accel.Allocate1D<uint>(tiles + 1); }
+        WriteU32x4(_bucketCfg!, (uint)tiles, 0u, 0u, 0u);
+        Dispatch(_bucketBasePipe!, 1, 1, new[] { Buf(0, _ranges!.GetGPUBuffer()!), Buf(1, _bucketBase.GetGPUBuffer()!), Buf(2, _bucketCfg!) });
         _tbwdFrame = true;
         return true;
+    }
+
+    /// <summary>
+    /// Workgroups for the flat backward: enough 256-invocation groups that every checkpoint slot of the key capacity gets a subgroup
+    /// (8 a group at the minimum 32 lanes), capped - the kernel strides, so any count is correct and the cap only bounds launch cost.
+    /// </summary>
+    (int X, int Y) TransposedGrid()
+    {
+        long slots = _values!.Length / TbwdBucket + (long)_tilesX * _tilesY + 2;
+        long groups = Math.Clamp((slots + 7) / 8, 1, 16384);
+        return LinearGrid(groups * 256, 256);
     }
 
     GPUBindGroupEntry[] TransposedForwardExtra() => new[]
     {
         Buf(18, _ctot!.GetGPUBuffer()!), Buf(19, _ckptEven!.GetGPUBuffer()!), Buf(20, _ckptOdd!.GetGPUBuffer()!),
+        Buf(21, _bucketBase!.GetGPUBuffer()!),
     };
 
     void DisposeTransposed()
     {
-        _ckptEven?.Dispose(); _ckptOdd?.Dispose(); _ctot?.Dispose();
-        _ckptEven = _ckptOdd = _ctot = null;
+        _ckptEven?.Dispose(); _ckptOdd?.Dispose(); _ctot?.Dispose(); _bucketBase?.Dispose();
+        _ckptEven = _ckptOdd = _ctot = null; _bucketBase = null;
+        _bucketBasePipe?.Dispose(); _bucketCfg?.Destroy(); _bucketCfg?.Dispose();
         _rasterForwardT?.Dispose(); _rasterBackwardT?.Dispose();
     }
 
@@ -116,6 +137,7 @@ public sealed partial class SplatTrainerGpu
 @group(0) @binding(18) var<storage, read_write> ctot_out : array<f32>;
 @group(0) @binding(19) var<storage, read_write> ckpt_even : array<vec4<f32>>;
 @group(0) @binding(20) var<storage, read_write> ckpt_odd : array<vec4<f32>>;
+@group(0) @binding(21) var<storage, read> bucket_base : array<u32>;
 fn ckpt_write(slot : u32, li : u32, v : vec4<f32>) {
     let i = (slot >> 1u) * 256u + li;
     if ((slot & 1u) == 0u) { ckpt_even[i] = v; } else { ckpt_odd[i] = v; }
@@ -125,7 +147,7 @@ fn ckpt_write(slot : u32, li : u32, v : vec4<f32>) {
 ";
     const string TfLoopNew = @"            for (var k = 0u; k < batch; k = k + 1u) {
                 let kt = base + k - range.x;
-                if ((kt & 63u) == 0u) { ckpt_write((range.x >> 6u) + tile + (kt >> 6u), li, vec4<f32>(t, acc)); }
+                if ((kt & 63u) == 0u) { ckpt_write(bucket_base[tile] + (kt >> 6u), li, vec4<f32>(t, acc)); }
 ";
     const string TfOutOld = @"        out_final_t[o] = t;
 ";
@@ -143,6 +165,44 @@ fn ckpt_write(slot : u32, li : u32, v : vec4<f32>) {
         return forward.Replace(TfBindOld, TfBindNew).Replace(TfLoopOld, TfLoopNew).Replace(TfOutOld, TfOutNew);
     }
 
+    // ---------------------------------------------------------------- per tile: the first checkpoint slot
+
+    // One workgroup: each invocation sums a contiguous run of tiles' bucket counts (ceil(keys / 64); 0 for an empty tile), a workgroup scan
+    // of the 256 partials, then each invocation writes its run's exclusive prefix. [tiles] = the frame's slot count.
+    const string BucketBaseWgsl = @"
+@group(0) @binding(0) var<storage, read> ranges : array<vec2<u32>>;
+@group(0) @binding(1) var<storage, read_write> base : array<u32>;
+@group(0) @binding(2) var<uniform> cfg : vec4<u32>;   // x = tiles
+var<workgroup> part : array<u32, 256>;
+
+fn buckets(t : u32) -> u32 {
+    let r = ranges[t];
+    return select(0u, (r.y - r.x + 63u) / 64u, r.y > r.x);
+}
+
+@compute @workgroup_size(256)
+fn bucket_base(@builtin(local_invocation_index) li : u32) {
+    let n = cfg.x;
+    let per = (n + 255u) / 256u;
+    let t0 = min(li * per, n);
+    let t1 = min(t0 + per, n);
+    var sum = 0u;
+    for (var t = t0; t < t1; t = t + 1u) { sum = sum + buckets(t); }
+    part[li] = sum;
+    workgroupBarrier();
+    for (var d = 1u; d < 256u; d = d * 2u) {
+        var v = 0u;
+        if (li >= d) { v = part[li - d]; }
+        workgroupBarrier();
+        part[li] = part[li] + v;
+        workgroupBarrier();
+    }
+    var acc = part[li] - sum;   // exclusive prefix of this invocation's run
+    for (var t = t0; t < t1; t = t + 1u) { base[t] = acc; acc = acc + buckets(t); }
+    if (li == 255u) { base[n] = part[255]; }
+}
+";
+
     // ---------------------------------------------------------------- the transposed backward
 
     static readonly string TransposedBackwardWgsl = "enable subgroups;\ndiagnostic(off, subgroup_uniformity);\n" + SplatTrainerShaders.Common + @"
@@ -159,6 +219,7 @@ fn ckpt_write(slot : u32, li : u32, v : vec4<f32>) {
 @group(0) @binding(18) var<storage, read> ctot_in : array<f32>;            // 3 per pixel: the splats' colour (no background)
 @group(0) @binding(19) var<storage, read> ckpt_even : array<vec4<f32>>;
 @group(0) @binding(20) var<storage, read> ckpt_odd : array<vec4<f32>>;
+@group(0) @binding(21) var<storage, read> bucket_base : array<u32>;   // per tile: first slot; [tiles] = the frame's slot count
 
 fn splat_rgb(i : u32, pos : vec3<f32>, dc : vec3<f32>) -> vec3<f32> {
     return vec3<f32>(splat_colour[i * 3u], splat_colour[i * 3u + 1u], splat_colour[i * 3u + 2u]);
@@ -174,70 +235,57 @@ fn densify_abs_add(i : u32, v : f32) {
 
 const BUCKET : u32 = 64u;
 
-// Per-pixel constants, staged once per tile: dL/dC and dot(background, dL); the splats' colour and T_final; the pixel's end key.
-var<workgroup> px_dl  : array<vec4<f32>, 256>;
-var<workgroup> px_ct  : array<vec4<f32>, 256>;
-var<workgroup> px_end : array<u32, 256>;
-var<workgroup> tile_end_atomic : atomic<u32>;
-var<workgroup> tile_end_plain : u32;
 var<workgroup> sg_next : atomic<u32>;
 
-@compute @workgroup_size(16, 16, 1)
+// v2: load-balanced over the WHOLE FRAME. Subgroups stride over every checkpoint slot s = bucket_base[tile] + bucket (bucket_base =
+// the prefix over tiles of their bucket counts, BucketBaseWgsl), and a slot finds its tile by binary search: the LARGEST tile whose base
+// is <= s (empty tiles - ranges (0, 0) - share their base with the next tile, so the largest is the one that owns the slot). A first
+// try searched floor(range.x / 64) + tile directly, which empty tiles' (0, 0) ranges make non-monotone: TrainerGate FAIL, 37,465 ppm. v1 ran a tile per workgroup: a tile under 64 keys idled 7 of its 8 subgroups. Every key of every
+// bucket is written (zero where no pixel reached it), so no zero pass either.
+fn tile_of_slot(s : u32, ntiles : u32) -> u32 {
+    var lo = 0u;
+    var hi = ntiles - 1u;
+    loop {
+        if (lo >= hi) { break; }
+        let mid = (lo + hi + 1u) / 2u;
+        if (bucket_base[mid] <= s) { lo = mid; } else { hi = mid - 1u; }
+    }
+    return lo;
+}
+
+@compute @workgroup_size(256, 1, 1)
 fn raster_backward_t(
     @builtin(workgroup_id) wg : vec3<u32>,
+    @builtin(num_workgroups) nwg : vec3<u32>,
     @builtin(local_invocation_index) li : u32,
     @builtin(subgroup_invocation_id) lane : u32,
     @builtin(subgroup_size) sgs : u32
 ) {
-    let tile = wg.y * u.tiles.x + wg.x;
-    let range = ranges[tile];
-    let vw = u32(u.viewport.x);
-    {
-        let px = wg.x * TILE + (li % TILE);
-        let py = wg.y * TILE + (li / TILE);
-        let inside = px < vw && py < u32(u.viewport.y);
-        var e = range.x;
-        var dl4 = vec4<f32>(0.0);
-        var ct = vec4<f32>(0.0, 0.0, 0.0, 1.0);
-        if (inside) {
-            let o = py * vw + px;
-            let dl = vec3<f32>(dL_dpix[o * 3u + 0u], dL_dpix[o * 3u + 1u], dL_dpix[o * 3u + 2u]);
-            dl4 = vec4<f32>(dl, dot(u.background.xyz, dl));
-            ct = vec4<f32>(ctot_in[o * 3u + 0u], ctot_in[o * 3u + 1u], ctot_in[o * 3u + 2u], final_t[o]);
-            // The old backward's clamp, for the same reason (a stale end must not walk off the tile's list).
-            e = min(max(end_idx[o], range.x), range.y);
-        }
-        px_dl[li] = dl4;
-        px_ct[li] = ct;
-        px_end[li] = e;
-        if (li == 0u) { atomicStore(&tile_end_atomic, range.x); atomicStore(&sg_next, 0u); }
-        workgroupBarrier();
-        if (inside) { atomicMax(&tile_end_atomic, e); }
-        workgroupBarrier();
-        if (li == 0u) { tile_end_plain = atomicLoad(&tile_end_atomic); }
-    }
-    let tile_end = workgroupUniformLoad(&tile_end_plain);
-
-    // Keys past every pixel's end were never applied: their gradients are exactly zero.
-    for (var z = tile_end + li; z < range.y; z = z + 256u) {
-        grad_a[z * 3u + 0u] = 0.0; grad_a[z * 3u + 1u] = 0.0; grad_a[z * 3u + 2u] = 0.0;
-        grad_b[z * 3u + 0u] = 0.0; grad_b[z * 3u + 1u] = 0.0; grad_b[z * 3u + 2u] = 0.0;
-        grad_c[z * 3u + 0u] = 0.0; grad_c[z * 3u + 1u] = 0.0; grad_c[z * 3u + 2u] = 0.0;
-    }
-
     // This subgroup's index in the workgroup (no assumption about which invocations form a subgroup).
+    if (li == 0u) { atomicStore(&sg_next, 0u); }
+    workgroupBarrier();
     var sid = 0u;
     if (subgroupElect()) { sid = atomicAdd(&sg_next, 1u); }
     sid = subgroupBroadcastFirst(sid);
     let nsg = 256u / sgs;
     let chunks = max(1u, BUCKET / sgs);   // 2 at 32 lanes, 1 at 64 or more
-    let nb = (tile_end - range.x + BUCKET - 1u) / BUCKET;
+    let ntiles = u.tiles.x * u.tiles.y;
+    let slots = bucket_base[ntiles];
+    let vw = u32(u.viewport.x);
+    let vh = u32(u.viewport.y);
+    let stride = nwg.x * nwg.y * nsg;
 
-    for (var b = sid; b < nb; b = b + nsg) {
+    for (var s = (wg.x + wg.y * nwg.x) * nsg + sid; s < slots; s = s + stride) {
+        let tile = tile_of_slot(s, ntiles);
+        let range = ranges[tile];
+        let b = s - bucket_base[tile];
+        let nb = (range.y - range.x + BUCKET - 1u) / BUCKET;
+        if (b >= nb) { continue; }   // a tile's spare slot (uniform: s is)
         let kb = range.x + b * BUCKET;
-        let slot = (range.x >> 6u) + tile + b;
-        let ci = (slot >> 1u) * 256u;
-        let odd = (slot & 1u) == 1u;
+        let ci = (s >> 1u) * 256u;
+        let odd = (s & 1u) == 1u;
+        let tx0 = i32((tile % u.tiles.x) * TILE);
+        let ty0 = i32((tile / u.tiles.x) * TILE);
 
         // This lane's keys (one per chunk) projected once for the whole bucket.
         var ok : array<bool, 2>;
@@ -252,7 +300,7 @@ fn raster_backward_t(
         for (var j = 0u; j < 2u; j = j + 1u) {
             let off = j * sgs + lane;
             let k = kb + off;
-            ok[j] = j < chunks && off < BUCKET && k < tile_end;
+            ok[j] = j < chunks && off < BUCKET && k < range.y;
             aA[j] = vec4<f32>(0.0); aB[j] = vec4<f32>(0.0); aC[j] = 0.0; aAbs[j] = vec2<f32>(0.0);
             cen[j] = vec2<f32>(0.0); con[j] = vec3<f32>(0.0); col[j] = vec3<f32>(0.0); opa[j] = 0.0;
             if (ok[j]) {
@@ -264,9 +312,7 @@ fn raster_backward_t(
 
         // Only the pixels some key of the bucket can reach: per key, the box of the ellipse where opacity x weight >= 1/255 (alpha's
         // floor; splat_weight itself has no cutoff, so not the 3-sigma extent - an opaque splat reaches ~3.3 sigma), plus a pixel,
-        // unioned over the subgroup and clamped to the tile. Most keys cover a fraction of a 16x16 tile.
-        let tx0 = i32(wg.x * TILE);
-        let ty0 = i32(wg.y * TILE);
+        // unioned over the subgroup and clamped to the tile and the viewport.
         var rx0 = tx0 + 16; var rx1 = tx0 - 1; var ry0 = ty0 + 16; var ry1 = ty0 - 1;
         for (var j = 0u; j < 2u; j = j + 1u) {
             if (ok[j] && opa[j] * 255.0 > 1.0) {
@@ -282,22 +328,28 @@ fn raster_backward_t(
                 }
             }
         }
-        rx0 = max(subgroupMin(rx0), tx0); rx1 = min(subgroupMax(rx1), tx0 + 15);
-        ry0 = max(subgroupMin(ry0), ty0); ry1 = min(subgroupMax(ry1), ty0 + 15);
+        rx0 = max(subgroupMin(rx0), tx0); rx1 = min(min(subgroupMax(rx1), tx0 + 15), i32(vw) - 1);
+        ry0 = max(subgroupMin(ry0), ty0); ry1 = min(min(subgroupMax(ry1), ty0 + 15), i32(vh) - 1);
         let rw = select(0, rx1 - rx0 + 1, rx1 >= rx0);
         let rh = select(0, ry1 - ry0 + 1, ry1 >= ry0);
 
         for (var q = 0; q < rw * rh; q = q + 1) {
-            let p = u32((ry0 + q / rw - ty0) * 16 + (rx0 + q % rw - tx0));
-            let e_p = px_end[p];
-            if (e_p <= kb) { continue; }   // the pixel stopped before this bucket (uniform: p is)
+            let gx = rx0 + q % rw;
+            let gy = ry0 + q / rw;
+            let o = u32(gy) * vw + u32(gx);
+            // The old backward's clamp, for the same reason (a stale end must not walk off the tile's list).
+            let e_p = min(max(end_idx[o], range.x), range.y);
+            if (e_p <= kb) { continue; }   // the pixel stopped before this bucket (uniform: q is)
+            let p = u32((gy - ty0) * 16 + (gx - tx0));
             var ck : vec4<f32>;
             if (odd) { ck = ckpt_odd[ci + p]; } else { ck = ckpt_even[ci + p]; }
             var T = ck.x;
             var C = ck.yzw;
-            let dl4 = px_dl[p];
-            let ct = px_ct[p];
-            let pixel = vec2<f32>(f32(wg.x * TILE + (p % TILE)) + 0.5, f32(wg.y * TILE + (p / TILE)) + 0.5);
+            let dl = vec3<f32>(dL_dpix[o * 3u + 0u], dL_dpix[o * 3u + 1u], dL_dpix[o * 3u + 2u]);
+            let ctot = vec3<f32>(ctot_in[o * 3u + 0u], ctot_in[o * 3u + 1u], ctot_in[o * 3u + 2u]);
+            let tfin = final_t[o];
+            let bgd = dot(u.background.xyz, dl);
+            let pixel = vec2<f32>(f32(gx) + 0.5, f32(gy) + 0.5);
             for (var j = 0u; j < chunks; j = j + 1u) {
                 let k = kb + j * sgs + lane;
                 let live = ok[j] && k < e_p;
@@ -306,36 +358,49 @@ fn raster_backward_t(
                 let raw = opa[j] * g;
                 let alpha = min(MAX_ALPHA, raw);
                 let hit = live && opa[j] > 0.0 && g > 0.0 && alpha >= MIN_ALPHA;
-                // No lane of this chunk blends into the pixel: T and the colour pass through unchanged - skip the scans.
+                // No lane of this chunk blends into the pixel: T and the colour pass through unchanged - skip the scan.
                 if (!subgroupAny(hit)) { continue; }
                 let a = select(0.0, alpha, hit);
-                let keep = 1.0 - a;
+                // ONE fused scan of the per-key maps (T, C) -> (T m, C + T v), m = 1 - a, v = a c: composing first (m1, v1) then
+                // (m2, v2) gives (m1 m2, v1 + m1 v2) (PERF-GS blendPrefixExclusive). Hillis-Steele over the subgroup, then a shift by one.
+                var mi = 1.0 - a;
+                var vi = a * col[j];
+                for (var d = 1u; d < sgs; d = d * 2u) {
+                    let m_lo = subgroupShuffleUp(mi, d);
+                    let v_lo = subgroupShuffleUp(vi, d);
+                    if (lane >= d) { vi = v_lo + m_lo * vi; mi = m_lo * mi; }
+                }
+                let m_up = subgroupShuffleUp(mi, 1u);
+                let v_up = subgroupShuffleUp(vi, 1u);
+                let m_ex = select(1.0, m_up, lane >= 1u);
+                let v_ex = select(vec3<f32>(0.0), v_up, lane >= 1u);
                 // T_i before this key, the colour in front of it, and this key's own colour term.
-                let Ti = T * subgroupExclusiveMul(keep);
+                let Ti = T * m_ex;
+                let front = C + T * v_ex;
                 let wc = (a * Ti) * col[j];
-                let front = C + subgroupExclusiveAdd(wc);
                 if (hit) {
-                    let dl = dl4.xyz;
                     // The colour BEHIND this key as the pixel sees it (the old walk's rec, times T_i (1 - a)).
-                    let behind = ct.xyz - front - wc;
+                    let behind = ctot - front - wc;
                     let inv = 1.0 / max(1.0 - a, 1e-4);
                     var dL_dalpha = Ti * dot(col[j], dl) - dot(behind, dl) * inv;
                     // The background behind the pixel is scaled by T_final (the old backward's bg_dot term).
-                    dL_dalpha = dL_dalpha - ct.w * inv * dl4.w;
+                    dL_dalpha = dL_dalpha - tfin * inv * bgd;
                     // A clamped alpha is constant in opacity: zero derivative (as the old backward).
                     let soft = raw < MAX_ALPHA;
-                    let d = pixel - cen[j];
+                    let dd = pixel - cen[j];
                     let dL_dpower = select(0.0, opa[j] * dL_dalpha * g, soft);
-                    let dCx = dL_dpower * (con[j].x * d.x + con[j].y * d.y);
-                    let dCy = dL_dpower * (con[j].z * d.y + con[j].y * d.x);
+                    let dCx = dL_dpower * (con[j].x * dd.x + con[j].y * dd.y);
+                    let dCy = dL_dpower * (con[j].z * dd.y + con[j].y * dd.x);
                     aA[j] = aA[j] + vec4<f32>((a * Ti) * dl, select(0.0, g * dL_dalpha, soft));
-                    aB[j] = aB[j] + vec4<f32>(dCx, dCy, dL_dpower * (-0.5 * d.x * d.x), dL_dpower * (-d.x * d.y));
-                    aC[j] = aC[j] + dL_dpower * (-0.5 * d.y * d.y);
+                    aB[j] = aB[j] + vec4<f32>(dCx, dCy, dL_dpower * (-0.5 * dd.x * dd.x), dL_dpower * (-dd.x * dd.y));
+                    aC[j] = aC[j] + dL_dpower * (-0.5 * dd.y * dd.y);
                     aAbs[j] = aAbs[j] + vec2<f32>(abs(dCx), abs(dCy));
                 }
-                // Into the next chunk: the whole chunk's transmittance and colour.
-                T = T * subgroupMul(keep);
-                C = C + subgroupAdd(wc);
+                // Into the next chunk: the whole chunk's map (the last lane's inclusive one).
+                let m_tot = subgroupShuffle(mi, sgs - 1u);
+                let v_tot = subgroupShuffle(vi, sgs - 1u);
+                C = C + T * v_tot;
+                T = T * m_tot;
             }
         }
 

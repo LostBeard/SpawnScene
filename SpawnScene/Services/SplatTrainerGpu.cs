@@ -2396,7 +2396,13 @@ public sealed partial class SplatTrainerGpu : IDisposable
         // &tbwd: the forward of this step wrote the checkpoints (PrepareTransposedFrame); same inputs and per-key outputs, plus them.
         bool tbwdNow = _tbwdFrame && !depthOn && !fused;
         if (tbwdNow) backwardEntries.AddRange(TransposedForwardExtra());
-        Dispatch(depthOn ? _rasterBackwardDepth! : tbwdNow ? _rasterBackwardT! : _rasterBackward!, _tilesX, _tilesY, backwardEntries.ToArray());
+        if (tbwdNow)
+        {
+            // v2 is flat over the frame's checkpoint slots (grid-stride), not one workgroup a tile.
+            var (twx, twy) = TransposedGrid();
+            Dispatch(_rasterBackwardT!, twx, twy, backwardEntries.ToArray());
+        }
+        else Dispatch(depthOn ? _rasterBackwardDepth! : _rasterBackward!, _tilesX, _tilesY, backwardEntries.ToArray());
         if (SkyMap) SkyAdamDispatch();
 
         await PhaseAsync("backward");

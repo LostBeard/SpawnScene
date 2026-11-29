@@ -96,7 +96,13 @@ async function ensureChrome({ headless = false } = {}) {
   console.log(`[chrome] profile ${profile}`);
   // A Chrome still running on this profile (a previous run's process that outlived its close) makes a second launch hit
   // "profile error" - a dialog on TJ's desktop (2026-11-28). Refuse instead; the leftovers are named so they can be killed.
-  const holders = profileHolders(profile);
+  // A process still EXITING is normal right after a previous run's close (2026-11-29: the gate's last Chrome process left ~6 s
+  // after its close sweep gave up, and the next four runs of the chain were refused). Give it 15 s before calling it stuck.
+  let holders = profileHolders(profile);
+  for (let i = 0; holders.length > 0 && i < 30; i++) {
+    await new Promise(r => setTimeout(r, 500));
+    holders = profileHolders(profile);
+  }
   if (holders.length > 0)
     throw new Error(`[chrome] ${holders.length} Chrome process(es) still run on ${profile} (PIDs ${holders.join(', ')}) - ` +
       'a previous harness run did not exit cleanly. Kill those PIDs (they use only this harness profile) and rerun.');
@@ -168,7 +174,7 @@ async function ensureChrome({ headless = false } = {}) {
           // the same profile alive (2026-11-28), and the next run's launch on that profile raised Chrome's "profile error"
           // dialog. Every process on this profile is this harness's own (the profile is per port and per harness).
           killTree(child.pid);
-          for (let i = 0; i < 20; i++) {
+          for (let i = 0; i < 40; i++) {   // 10 s: a GPU process can take several seconds to exit after its browser
             const left = profileHolders(profile);
             if (left.length === 0) break;
             left.forEach(killTree);

@@ -18,7 +18,7 @@
     <PackageReference Include="ZstdSharp.Port" Version="0.8.8" />
     <PackageReference Include="NUnit3TestAdapter" Version="6.3.0" />
     <PackageReference Include="SpawnDev.ILGPU" Version="5.4.58" />
-    <PackageReference Include="SpawnDev.ILGPU.ML" Version="5.8.44" />
+    <PackageReference Include="SpawnDev.ILGPU.ML" Version="5.8.45" />
   </ItemGroup>
 
   <ItemGroup>

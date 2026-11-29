@@ -1,0 +1,46 @@
+# Transposed (per-splat) raster backward (PERF-GS, BSD-3) - plan, 2026-11-29 (Bones)
+
+## Why
+
+`&gputimes=1` (Research/parity-matrix.md, gt 2026-10-10): raster_backward is ~60% of a training step's GPU time and 7x the forward
+(Counter 14.15 ms of 23.4 ms timed; Train 7.22 of 12.2). The cost is structural: all 256 pixels of a tile walk the tile's keys back
+to front in lockstep, and EVERY key ends in a 256-wide workgroup reduction (8 barriers). A barrier-free version with float atomics lost
+(nb, 10-10): WebGPU has no float atomicAdd, and the compare-exchange loops contended more than the barriers cost.
+
+PERF-GS (Electronic Arts, BSD-3-Clause, `shaders/rasterize/tile_binned/backward_persplat.slang`, read in `_scratch/perf-gs`) turns the
+loop inside out: each 32-lane subgroup owns a BUCKET of 32 consecutive keys of the tile, each lane one key, and the subgroup walks the
+tile's pixels; every lane sums its key's gradient over the pixels IN REGISTERS. Per pixel, the lanes rebuild their transmittance and the
+colour in front of them with subgroup prefix scans, starting from a checkpoint the forward wrote at the bucket's start
+((T, RGB) at that pixel after the keys before the bucket). No reduction across pixels, no barrier per key.
+
+For us it needs NO atomics at all: one lane = one key = one slot of grad_a / grad_b / grad_c (the per-key layout the scatter pass
+already folds), so the lane writes its sums directly. densify_abs keeps its per-key add (one CAS per key, as now).
+
+## Design
+
+1. **Forward checkpoints** (raster_forward): at every 32nd key of a tile's list, each pixel stores (T, R, G, B) before that key.
+   fp16 pairs (2 x u32 a pixel a bucket) = 8 bytes x 256 px = 2 KB a bucket = 64 bytes a key. Counter late at ~4M keys = 256 MB:
+   over the 128 MiB per-binding guarantee, so either (a) split across bindings like grad_a/b/c, (b) store only buckets some pixel of
+   the tile reaches (PERF-GS live_buckets), or (c) f16 T + RGB in 6 bytes. Measure the real key counts first (Truck, Bicycle, Counter).
+2. **Backward**: workgroup = tile, 256 threads = 8 subgroups of 32 (subgroup size 32 required: NVIDIA, and AMD/Intel when they report
+   32; otherwise the current backward). Subgroup w takes buckets w, w+8, ... For each pixel p of the tile (pixel-major loop; the
+   per-pixel constants dL/dC, T_final, C_total, end_idx staged in workgroup memory once):
+   - lane i: alpha_i at p (0 past the pixel's end_idx or under MIN_ALPHA, as now); exclusive subgroup scans give
+     T_i = T_ckpt x prod_{j<i}(1 - alpha_j) and C_front_i = C_ckpt + sum_{j<i} alpha_j T_j c_j.
+   - colour behind i (what the current walk calls `rec`, times T): C_total - C_front_i - alpha_i T_i c_i, so
+     dL/dalpha_i = T_i (c_i . dL) - (C_total - C_front_i - alpha_i T_i c_i) . dL / (1 - alpha_i), plus the background / sky terms
+     (T_final / (1 - alpha_i) x their dot) exactly as now.
+   - accumulate the 9 per-key gradients and |dCentre| in registers.
+3. **Terms that ride on the backward**, each needs its transposed form before this can be the default:
+   - DEPTH (inverse depth is a 4th colour channel): checkpoint it too (5th value) or recompute.
+   - FREE (free space): needs per pixel T_f, the transmittance at the in-front boundary; the forward can write it (one float a pixel).
+   - SKY, background: per-pixel constants, unchanged.
+4. **Gate**: the new backward vs the current one on the TrainerGate scenes - per-key gradients equal to float rounding (both walk the
+   same terms; the order of additions differs), plus the existing FD-verified CPU oracles; red check by mutation.
+5. **A/B**: gputimes per pass on Counter and Train (the gt protocol) and 7K wall time + held-out scores on the parity scenes.
+
+## First step
+
+Measure today's per-pass profile (`&gputimes=1`, Counter + Truck, late in training) and the peak key count per view, to size the
+checkpoint buffer and confirm the backward is still the largest cost on today's defaults. Then the forward checkpoints + a backward
+without DEPTH/FREE (opt-in `&tbwd=1`, refusing to run with those on), gated, timed; the extra terms after it pays off.

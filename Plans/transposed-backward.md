@@ -82,3 +82,24 @@ with checkpoint writes 2.36 vs 2.23 (+6%). The kernel itself is slower, not the 
 2. **One fused scan**: PERF-GS composes (T, colour) as affine maps (a1, b1) o (a2, b2) = (a1 a2, b1 + a1 b2) in ONE Hillis-Steele
    pass of shuffles; v1.1 runs four separate subgroup scans (exclusive mul, exclusive add of a vec3, mul, add) per pixel-chunk.
 Until both are in and the A/B shows a win, &tbwd stays opt-in and off.
+
+## v2 tried, and the verdict (2026-11-29)
+
+v2 = both pieces above: a flat dispatch (subgroups stride over every (tile, bucket) slot of the frame; a one-workgroup pass writes
+bucket_base = the prefix of per-tile bucket counts, monotone and dense, and a slot finds its tile by binary search) and ONE fused
+affine-map scan by subgroupShuffleUp instead of four subgroup scans. A first v2 searched floor(range.x / 64) + tile directly: empty
+tiles keep ranges (0, 0), so that map is not monotone - TrainerGate FAIL at 37,465 ppm (the gate earned its keep). Fixed (v2b), PASS.
+Timing, same protocol, one run at a time:
+
+| Scene | default | v1 | v1.1 | v2b |
+|---|---|---|---|---|
+| TruckFull | 127.5-129.4 s | +3.7% | +2.3% | +7.7% |
+| Counter | 213.0-213.4 s | +8.8% | +9.8% | +16.3% |
+
+**Verdict: on WebGPU (Chrome / D3D12, RTX 4070, subgroup size 32) the transposed backward does not beat our subgroup backward.**
+v2b is in history (86bb05f) and reverted; the code is v1.1, opt-in (&tbwd=1), off by default. Why it loses here, as far as measured:
+the default backward already skips the subgroups a key does not touch (subgroupAny) and sums with hardware subgroupAdd - the barrier
+per key is cheaper than PERF-GS's baseline (a per-pixel backward with atomics) was. The manual shuffle scan was slower than the four
+built-in scans, and the flat dispatch's global reads + binary search cost more than the idle subgroups it saved. PERF-GS's speed comes
+with native wave intrinsics and 64-bit atomics on Vulkan/D3D12 that WGSL does not expose. Not pursued further unless WebGPU gains
+those, or a profile on another GPU (AMD, 64-lane) says otherwise.

@@ -85,6 +85,8 @@ public partial class Studio : IAsyncDisposable
     private string? _pendingThumbnailSceneId;
     private string? _pendingThumbnailProjectId;
     private int _thumbnailDelayFrames;
+    /// <summary>Single-photo generates that finished: scene saved to OPFS and the viewer shown (the generate-room autotest waits for it).</summary>
+    private int _singlePhotoScenesGenerated;
     private int _thumbnailHoldFrames;
 
     // GPU resources for UI overlay
@@ -898,6 +900,7 @@ public partial class Studio : IAsyncDisposable
 
             // Drive the same path as the Generate Scene button (single-image).
             var generateDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            int generatedBefore = _singlePhotoScenesGenerated;
             void OnDone()
             {
                 if (_state == StudioState.SceneViewer && _sceneManager.HasScene)
@@ -925,6 +928,18 @@ public partial class Studio : IAsyncDisposable
             {
                 _sceneManager.OnSceneChanged -= OnDone;
             }
+
+            // generateDone fires when the scene becomes ACTIVE, before it is saved: the save (GPU readback + 78 MB to OPFS) and the
+            // switch to the viewer come after it. A harness that acts on PASS (tools/_cdp_edit.js) clicked the project page while it
+            // still read "Saving ... to storage" whenever the save outlasted the fixed wait below (live, 2026-11-29: the edit flow found
+            // no viewer and edited nothing; the morning's run had won that race by 0.12 s). PASS now waits for the viewer and the
+            // scene card's thumbnail.
+            var savedDeadline = DateTime.UtcNow.AddMinutes(2);
+            // The generate path counts itself done only after the save and the switch to the viewer; then the thumbnail.
+            while (DateTime.UtcNow < savedDeadline && (_singlePhotoScenesGenerated == generatedBefore || _pendingThumbnailSceneId != null))
+                await Task.Delay(100);
+            if (_singlePhotoScenesGenerated == generatedBefore)
+                throw new TimeoutException($"Generate: the scene was not saved and shown within 2 minutes (status: {_statusMessage ?? "none"})");
 
             // Convergence diagnostics: a still camera should accumulate samples (stochastic mode).
             for (int k = 0; k < 3; k++)

@@ -326,6 +326,7 @@ public partial class Studio
             BuildViewerHudUI();
 
             Console.WriteLine($"[Studio] Generated scene: {splatCount:N0} splats");
+            _singlePhotoScenesGenerated++;   // saved AND shown: the autotest's PASS waits for this (Studio.razor.cs)
         }
         catch (Exception ex)
         {

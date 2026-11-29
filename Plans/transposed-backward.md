@@ -39,7 +39,20 @@ already folds), so the lane writes its sums directly. densify_abs keeps its per-
    same terms; the order of additions differs), plus the existing FD-verified CPU oracles; red check by mutation.
 5. **A/B**: gputimes per pass on Counter and Train (the gt protocol) and 7K wall time + held-out scores on the parity scenes.
 
-## First step
+## Profile on today's defaults (2026-11-29, bones-tbwd-profile, &gputimes=1, late in a 7K parity run)
+
+| Scene | GPU ms/step (timed) | raster_backward | raster_forward | backward / forward | peak keys a view |
+|---|---|---|---|---|---|
+| TruckFull | 16.68 | 8.54 (51%) | 1.09 | 7.8x | 1.09M (469K splats, mid densify) |
+| Counter | 29.14 | 17.27 (59%) | 2.23 | 7.7x | 3.56M (550K splats) |
+
+Still the largest cost by far. gsplat-class backwards run ~2-3x their forward; at 3x, Counter's step would drop from ~29 to ~18 GPU ms.
+
+**Checkpoint size decided:** at 32 keys a bucket (64 B a key) Counter needs 228 MB - over the 128 MiB per-binding guarantee. Buckets of
+64 keys, one subgroup walking them as two 32-lane halves (the first half's inclusive T and colour carried into the second by one
+broadcast), halve it: 32 B a key, Counter 114 MB, split across two bindings (as grad_a/b/c) so a larger scene still fits.
+
+## First step (was)
 
 Measure today's per-pass profile (`&gputimes=1`, Counter + Truck, late in training) and the peak key count per view, to size the
 checkpoint buffer and confirm the backward is still the largest cost on today's defaults. Then the forward checkpoints + a backward

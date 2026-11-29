@@ -33,6 +33,16 @@ This is the only feed-forward multi-view model I found with MIT code and MIT wei
 photos, before SfM and training finish, and the poses could seed SfM. It needs an ONNX export and ML support for its ops (an ML
 task, like the other ports). Its input is 448x448, so it gives a preview, not the final scene.
 
+**Not splats, but relevant (TJ's link, 2026-11-29): Test-time Baking (TTB, NVIDIA + NYCU, NeurIPS 2026 spotlight, arXiv 2611.17331,
+github.com/NVlabs/DVSM).** 16-64 posed photos -> novel views rendered by a network, with no 3D model. A view-synthesis transformer
+(DVSM) normally attends over every input photo's tokens for every frame; TTB fits a small per-layer MLP at test time (5-65 s) to reproduce
+that cross-view attention, so rendering no longer depends on the photo count (23 fps at 960p on an A100). DL3DV 64 views: 31.3 dB vs 3DGS
+26.4 (> 600 s). Code: "NVIDIA License", "only may be used ... non-commercially" ("research or evaluation purposes only"); weights'
+licence not stated; needs gated DINOv3 + the Pi3 pose estimator. **Not adoptable** (licence), and not our product shape: every frame
+comes from a large network, where splats render at 60+ fps in any WebGPU browser and VR and export to other tools. The takeaway is the
+trend: feed-forward view synthesis now beats per-scene 3DGS at 64 views, which supports the AnySplat path (MIT, real splats) as a
+seconds-fast start that our training then refines.
+
 ## Training: faster and leaner (adoptable now)
 
 | Trainer | Licence | Reported (Mip-NeRF 360, RTX 4090) | What is new to us |

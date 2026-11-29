@@ -63,11 +63,26 @@ As FastGS specifies it, the gate takes a third of the splats out and costs 0.10-
 base bar (3DGS's 2e-4, growth every 500 iterations); ours is AbsGS at 6e-4 every 100, already selective, so the gate removes growth the
 scene needs. Next: the gate with a looser bar (so the gate, not the bar, chooses), and a lower count bar.
 
+**Variants (21:45, same protocol):**
+
+| Scene | arm | splats | training | held out PSNR / SSIM |
+|---|---|---|---|---|
+| TruckFull | defaults | 925,359 | 133.6 s | 24.833 / 0.8797 |
+| TruckFull | gate + bar 4e-4 | 840,842 (-9%) | 141.0 s | 24.846 / 0.8803 |
+| TruckFull | gate, count avg > 2 | 735,016 (-21%) | 127.2 s | 24.762 / 0.8769 |
+| Bicycle | defaults | 2,957,893 | 247.2 s | 24.896 / 0.7538 |
+| Bicycle | gate + bar 4e-4 | 2,717,398 (-8%) | 255.0 s | 24.934 / 0.7517 |
+| Bicycle | gate, count avg > 2 | 2,279,519 (-23%) | 216.2 s | 24.818 / 0.7445 |
+
+**Verdict: FastGS's gate does not carry a win onto our pipeline.** Every setting trades splats for quality along the same line: the
+FastGS setting -34% splats for -0.10/-0.17 dB, count > 2 -22% for -0.07/-0.08, and the looser bar gets back to the defaults' quality
+(+0.01/+0.04 dB, SSIM +0.001/-0.002) with only 8-9% fewer splats and 3-6% MORE training time. FastGS's big gain was against vanilla 3DGS;
+AbsGS at 6e-4 with tight tiles and the carve already removes most of what the gate removes. It stays opt-in (&mvdensify=K) for capped
+budgets (VR, the browser's splat cap), where fewer splats at a small cost is the right trade; no default change.
+
 ## What I am doing next
 
-1. **FastGS's multi-view densify + prune in our trainer** (MIT; ported from the paper and its code). A/B against today's defaults on
-   the parity-matrix scenes plus Bathroom: held-out PSNR / SSIM / LPIPS, splat count, time. The goal is FastGS's result of the same
-   quality with ~6x fewer splats, which also speeds up the viewer and VR.
+1. ~~FastGS's multi-view densify~~ done (above): opt-in, no default change.
 2. **PERF-GS's per-step costs** (BSD-3), in order of expected win for us: checkpointed backward, cluster culling, BF16 moments.
    Each is A/B'd separately (exact or within noise, TrainerGate PASS).
 3. **AnySplat as a fast preview**: Tuvok (ML, 11-28): feasible. ML already runs DA3's VGGT-style any-view transformer bit-exact,

@@ -454,6 +454,7 @@ public sealed partial class SplatTrainerGpu : IDisposable
         CheckFreeSpaceLimits();
         _freeBuilt = FreeSpace;
         _rasterBackward = MakePipeline(BackwardSource(), "raster_backward");
+        BuildTransposed();   // &tbwd=1 (SplatTrainerGpu.Transposed)
         _scatterGrad = MakePipeline(SplatTrainerShaders.ScatterGradients, "scatter_gradients");
         _lossL1 = MakePipeline(SplatTrainerShaders.LossL1, "loss_l1");
         _lossReduce = MakePipeline(SplatTrainerShaders.LossReduce, "loss_reduce");
@@ -1156,8 +1157,10 @@ public sealed partial class SplatTrainerGpu : IDisposable
         using (var enc = _device.CreateCommandEncoder())
         {
             using var pass = enc.BeginComputePass(TimedPass("raster_forward"));
-            // The depth-supervised build also writes the rendered inverse depth (SplatTrainerGpu.Depth).
-            var forward = depth ? _rasterForwardDepth! : _rasterForward!;
+            // The depth-supervised build also writes the rendered inverse depth (SplatTrainerGpu.Depth). &tbwd: the forward that
+            // also writes the transposed backward's checkpoints (decided here, read by this step's backward).
+            bool tbwd = PrepareTransposedFrame(depth);
+            var forward = depth ? _rasterForwardDepth! : tbwd ? _rasterForwardT! : _rasterForward!;
             pass.SetPipeline(forward);
             using var layout = forward.GetBindGroupLayout(0);
             var entries = new List<GPUBindGroupEntry>
@@ -1172,6 +1175,7 @@ public sealed partial class SplatTrainerGpu : IDisposable
                 new() { Binding = 11, Resource = new GPUBufferBinding { Buffer = _splatColour!.GetGPUBuffer()! } },
             };
             if (depth) entries.Add(new() { Binding = 15, Resource = new GPUBufferBinding { Buffer = _depthIo!.GetGPUBuffer()! } });
+            if (tbwd) entries.AddRange(TransposedForwardExtra());
             using var bg = _device.CreateBindGroup(new GPUBindGroupDescriptor { Layout = layout, Entries = entries.ToArray() });
             pass.SetBindGroup(0, bg);
             pass.DispatchWorkgroups((uint)_tilesX, (uint)_tilesY, 1);
@@ -2389,7 +2393,10 @@ public sealed partial class SplatTrainerGpu : IDisposable
             SkyBackwardDispatch();
             backwardEntries.Add(SkyDotEntry());
         }
-        Dispatch(depthOn ? _rasterBackwardDepth! : _rasterBackward!, _tilesX, _tilesY, backwardEntries.ToArray());
+        // &tbwd: the forward of this step wrote the checkpoints (PrepareTransposedFrame); same inputs and per-key outputs, plus them.
+        bool tbwdNow = _tbwdFrame && !depthOn && !fused;
+        if (tbwdNow) backwardEntries.AddRange(TransposedForwardExtra());
+        Dispatch(depthOn ? _rasterBackwardDepth! : tbwdNow ? _rasterBackwardT! : _rasterBackward!, _tilesX, _tilesY, backwardEntries.ToArray());
         if (SkyMap) SkyAdamDispatch();
 
         await PhaseAsync("backward");
@@ -2913,6 +2920,7 @@ public sealed partial class SplatTrainerGpu : IDisposable
         _tileRanges?.Dispose();
         _rasterForward?.Dispose();
         _rasterBackward?.Dispose();
+        DisposeTransposed();
         _scatterGrad?.Dispose();
         _lossL1?.Dispose();
         _lossReduce?.Dispose();

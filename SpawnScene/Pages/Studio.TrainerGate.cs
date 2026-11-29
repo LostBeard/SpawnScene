@@ -355,6 +355,9 @@ public partial class Studio
             // -- Multi-view error count (FastGS densify): the map, the counts vs the CPU tile model, the gate, red checks --
             if (!await ErrorCountGateAsync(packedDc, n, cam, depthNear, depthFar)) return;
 
+            // -- Pixel mask (&pixelmask): masked pixels reach no gradient; red check without the mask --
+            if (!await PixelMaskGateAsync(packedDc, n, cam, depthNear, depthFar)) return;
+
             // -- Per-photo exposure: a known colour transform of the scene's own render is recovered --
             if (!await ExposureGateAsync(trainer, splatBuf, n, cam, depthNear, depthFar)) return;
 

@@ -479,7 +479,8 @@ public sealed partial class SplatTrainerGpu : IDisposable
         _remapFloatRows = MakePipeline(SplatTrainerShaders.RemapFloatRows, "remap_float_rows");
         _accumulateSupport = MakePipeline(SplatTrainerShaders.AccumulateSupport, "accumulate_support");
         _supportHistogram = MakePipeline(SplatTrainerShaders.SupportHistogram, "support_histogram");
-        _unpackTarget = MakePipeline(SplatTrainerShaders.UnpackTarget, "unpack_target");
+        _unpackTarget = MakePipeline(UnpackTargetSource(), "unpack_target");   // &pixelmask: also the alpha weight (SplatTrainerGpu.PixelMask)
+        BuildPixelMask();
         _initRgbToDc = MakePipeline(SplatTrainerShaders.InitRgbToDc, "init_rgb_to_dc");
         _scatterShGrad = MakePipeline(SplatTrainerShaders.ScatterShGrad, "scatter_sh_grad");
         _adamShRest = MakePipeline(SplatTrainerShaders.AdamShRest, "adam_sh_rest");
@@ -1245,7 +1246,7 @@ public sealed partial class SplatTrainerGpu : IDisposable
         DispatchLinear(_unpackTarget!, pixels, new[]
         {
             Buf(0, stack.GetGPUBuffer()!), Buf(1, _target!.GetGPUBuffer()!), Buf(2, _dimsBuf!),
-        });
+        }.Concat(UnpackMaskExtra()).ToArray());
     }
 
     /// <summary>
@@ -2290,6 +2291,8 @@ public sealed partial class SplatTrainerGpu : IDisposable
         // This photo's exposure (SplatTrainerGpu.Exposure): the loss compares the EXPOSED render with the photo.
         bool exposed = ExposureReady(exposureSlot);
         if (exposed) DispatchExposureApply(exposureSlot, pixels, lossGroupsX, lossGroupsY, lossGroups);
+        // &pixelmask: render and photo x the photo's alpha weight before the loss (SplatTrainerGpu.PixelMask).
+        if (_maskBuilt) DispatchMaskRender(pixels);
         Dispatch(_lossL1!, lossGroupsX, lossGroupsY, new[]
         {
             Buf(0, _outColour!.GetGPUBuffer()!), Buf(1, _target!.GetGPUBuffer()!),
@@ -2346,6 +2349,8 @@ public sealed partial class SplatTrainerGpu : IDisposable
             });
         }
         if (SsimPerChannel && HasSsimWindows) WriteSsimCfg();
+        // &pixelmask: the chain rule through render x w - a masked pixel passes no gradient to the splats (or the exposure).
+        if (_maskBuilt) DispatchMaskGrad(pixels);
         // dL/d(exposed) -> dL/d(raw render) for the backward below, and one Adam step on the exposure.
         if (exposed) DispatchExposureBackward(exposureSlot, lossGroupsX, lossGroupsY, lossGroups);
         // Depth supervision: dL/d(rendered inverse depth) for the backward below (SplatTrainerGpu.Depth).
@@ -2921,6 +2926,7 @@ public sealed partial class SplatTrainerGpu : IDisposable
         _rasterForward?.Dispose();
         _rasterBackward?.Dispose();
         DisposeTransposed();
+        DisposePixelMask();
         _scatterGrad?.Dispose();
         _lossL1?.Dispose();
         _lossReduce?.Dispose();

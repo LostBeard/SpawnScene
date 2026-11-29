@@ -74,3 +74,11 @@ The pixel rectangle did not help Counter, so per-pixel work is not the main cost
 idle 5 in the second round. PERF-GS dispatches buckets across tiles (its flat backward). Next: measure raster_backward_t with
 &gputimes=1 and the keys-per-tile spread before redesigning to a flat (tile, bucket) dispatch.
 
+**Measured (&gputimes=1, Counter late, v1.1):** raster_backward_t **19.43 ms** vs the default raster_backward 17.27 (+12%); the forward
+with checkpoint writes 2.36 vs 2.23 (+6%). The kernel itself is slower, not the plumbing. v2 needs both of PERF-GS's remaining pieces:
+1. **Flat dispatch**: a global list of (tile, bucket) work items (prefix over tiles of ceil(keys / 64)) consumed by subgroups across
+   the frame, so a short tile no longer idles 7 of 8 subgroups and a long one no longer tails. Per-pixel constants then come from
+   global memory (or a per-subgroup stage) instead of the tile's workgroup memory.
+2. **One fused scan**: PERF-GS composes (T, colour) as affine maps (a1, b1) o (a2, b2) = (a1 a2, b1 + a1 b2) in ONE Hillis-Steele
+   pass of shuffles; v1.1 runs four separate subgroup scans (exclusive mul, exclusive add of a vec3, mul, add) per pixel-chunk.
+Until both are in and the A/B shows a win, &tbwd stays opt-in and off.

@@ -262,7 +262,33 @@ fn raster_backward_t(
             }
         }
 
-        for (var p = 0u; p < 256u; p = p + 1u) {
+        // Only the pixels some key of the bucket can reach: per key, the box of the ellipse where opacity x weight >= 1/255 (alpha's
+        // floor; splat_weight itself has no cutoff, so not the 3-sigma extent - an opaque splat reaches ~3.3 sigma), plus a pixel,
+        // unioned over the subgroup and clamped to the tile. Most keys cover a fraction of a 16x16 tile.
+        let tx0 = i32(wg.x * TILE);
+        let ty0 = i32(wg.y * TILE);
+        var rx0 = tx0 + 16; var rx1 = tx0 - 1; var ry0 = ty0 + 16; var ry1 = ty0 - 1;
+        for (var j = 0u; j < 2u; j = j + 1u) {
+            if (ok[j] && opa[j] * 255.0 > 1.0) {
+                let kk = 2.0 * log(opa[j] * 255.0);
+                let det = con[j].x * con[j].z - con[j].y * con[j].y;
+                if (det > 0.0) {
+                    let ex = sqrt(max(kk * con[j].z / det, 0.0)) + 1.0;
+                    let ey = sqrt(max(kk * con[j].x / det, 0.0)) + 1.0;
+                    rx0 = min(rx0, i32(floor(cen[j].x - ex - 0.5)));
+                    rx1 = max(rx1, i32(ceil(cen[j].x + ex - 0.5)));
+                    ry0 = min(ry0, i32(floor(cen[j].y - ey - 0.5)));
+                    ry1 = max(ry1, i32(ceil(cen[j].y + ey - 0.5)));
+                }
+            }
+        }
+        rx0 = max(subgroupMin(rx0), tx0); rx1 = min(subgroupMax(rx1), tx0 + 15);
+        ry0 = max(subgroupMin(ry0), ty0); ry1 = min(subgroupMax(ry1), ty0 + 15);
+        let rw = select(0, rx1 - rx0 + 1, rx1 >= rx0);
+        let rh = select(0, ry1 - ry0 + 1, ry1 >= ry0);
+
+        for (var q = 0; q < rw * rh; q = q + 1) {
+            let p = u32((ry0 + q / rw - ty0) * 16 + (rx0 + q % rw - tx0));
             let e_p = px_end[p];
             if (e_p <= kb) { continue; }   // the pixel stopped before this bucket (uniform: p is)
             var ck : vec4<f32>;
@@ -280,6 +306,8 @@ fn raster_backward_t(
                 let raw = opa[j] * g;
                 let alpha = min(MAX_ALPHA, raw);
                 let hit = live && opa[j] > 0.0 && g > 0.0 && alpha >= MIN_ALPHA;
+                // No lane of this chunk blends into the pixel: T and the colour pass through unchanged - skip the scans.
+                if (!subgroupAny(hit)) { continue; }
                 let a = select(0.0, alpha, hit);
                 let keep = 1.0 - a;
                 // T_i before this key, the colour in front of it, and this key's own colour term.

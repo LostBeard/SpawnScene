@@ -57,3 +57,20 @@ broadcast), halve it: 32 B a key, Counter 114 MB, split across two bindings (as 
 Measure today's per-pass profile (`&gputimes=1`, Counter + Truck, late in training) and the peak key count per view, to size the
 checkpoint buffer and confirm the backward is still the largest cost on today's defaults. Then the forward checkpoints + a backward
 without DEPTH/FREE (opt-in `&tbwd=1`, refusing to run with those on), gated, timed; the extra terms after it pays off.
+
+## Results (2026-11-29)
+
+v1 (a4e4da9) and v1.1 (footprint rectangle + no-hit skip): TrainerGate PASS on both (2D gradients vs the CPU oracle 0.15 ppm mean, max
+5.9, = the old backward); mutation red check (behind-colour term zeroed) FAILS at 26,527 ppm as it must. Quality equal. But SLOWER,
+7K parity protocol with free space off, one run at a time (base repeats within 1%):
+
+| Scene | old backward | v1 | v1.1 |
+|---|---|---|---|
+| TruckFull | 127.5 / 128.7 s | 132.2 s (+3.7%) | 131.7 s (+2.3%) |
+| Counter | 213.2 / 213.4 s | 232.0 s (+8.8%) | 234.3 s (+9.8%) |
+
+The pixel rectangle did not help Counter, so per-pixel work is not the main cost. Suspect: LOAD BALANCE. A workgroup is one tile with
+8 subgroups and a tile of N keys has ceil(N / 64) buckets: a tile under 64 keys idles 7 of 8 subgroups, 11 buckets over 8 subgroups
+idle 5 in the second round. PERF-GS dispatches buckets across tiles (its flat backward). Next: measure raster_backward_t with
+&gputimes=1 and the keys-per-tile spread before redesigning to a flat (tile, bucket) dispatch.
+

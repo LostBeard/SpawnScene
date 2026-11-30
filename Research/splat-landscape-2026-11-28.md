@@ -56,8 +56,13 @@ distorted). Candidates and their terms (read at source):
 | MediaPipe Selfie | Apache 2.0 | Apache 2.0 | Clean, but trained on near, front-facing selfies: expected to fail looking down onto a head |
 | BiRefNet | MIT | reported MIT | Salient objects, not people: masks whatever stands out |
 
-Open: a model with clean weights that holds top-down people (candidates to check next: a COCO-trained person class, e.g. torchvision's
-DeepLabV3, BSD-3 weights), and 360 footage with an operator to test on.
+**Clean option found: SAM 2 / 2.1 (Meta).** README: the model checkpoints are "licensed under Apache 2.0" (the HF card agrees:
+"License: apache-2.0"); tiny 38.9M parameters, small 46M. It is PROMPTABLE: one point at the down view's centre (straight below the
+camera, where the operator stands) segments whatever is there from any angle, no person-specific training needed, and its video memory
+can carry the mask from frame to frame. Not clean: torchvision DeepLabV3 (code BSD-3, weights' terms not stated), EfficientSAM (weights'
+terms not stated). So the plan no longer needs a licence call: SAM 2 tiny via ML (an ONNX export or a native port - Tuvok's estimate
+pending), prompted at the nadir of each 360 frame, its mask drawn into the views' alpha (&pixelmask). Still needed: 360 footage with an
+operator to test on.
 
 ## Training: faster and leaner (adoptable now)
 

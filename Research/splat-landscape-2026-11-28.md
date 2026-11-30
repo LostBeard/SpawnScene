@@ -62,7 +62,10 @@ camera, where the operator stands) segments whatever is there from any angle, no
 can carry the mask from frame to frame. Not clean: torchvision DeepLabV3 (code BSD-3, weights' terms not stated), EfficientSAM (weights'
 terms not stated). So the plan no longer needs a licence call: SAM 2 tiny via ML (an ONNX export or a native port - Tuvok's estimate
 pending), prompted at the nadir of each 360 frame, its mask drawn into the views' alpha (&pixelmask). Still needed: 360 footage with an
-operator to test on.
+operator to test on. Tuvok (ML, 11-29): ML runs no SAM today; SAM 2.1 hiera-tiny's transformers.js-style ONNX
+pair (image encoder once a frame + prompt encoder / mask decoder per point) through ML's InferenceSession is ~1-2 days if op coverage
+holds, plus a parity test against onnxruntime; a native port ~3-5 days only if ONNX is slow; video memory is a later, larger step. He
+starts on footage + TJ's go.
 
 ## Training: faster and leaner (adoptable now)
 

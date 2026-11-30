@@ -2,23 +2,36 @@
 score them against COLMAP. The clip (_data360/bigsur_video/bigsur360_4k.mp4) is the sorted stills, 0.1 s each; with one candidate per
 slot the extractor took slot k at t = dur * (k + 0.5) / count, i.e. still floor(10 t).
 
-    python tools/map_video360_frames.py <our_colmap_dir> <stills dir> <count> <duration s> <out_dir>
+    python tools/map_video360_frames.py <our_colmap_dir> <stills dir> <count> <duration s> <out_dir> [<clip.mp4>: map by pixel match]
 
 Writes <out_dir>/images.txt (renamed) and <out_dir>/rig.json (Ring10 for every mapped frame)."""
 import json
 import math
 import os
 import re
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 
 colmap_dir, stills_dir, count, dur, out_dir = sys.argv[1], sys.argv[2], int(sys.argv[3]), float(sys.argv[4]), sys.argv[5]
+clip = sys.argv[6] if len(sys.argv) > 6 else None
 stills = sorted(f[:-4] for f in os.listdir(stills_dir) if f.lower().endswith(".jpg"))
 name_of = {}
-for k in range(count):
-    t = dur * (k + 0.5) / count
-    name_of[f"frame_{k + 1:04d}"] = stills[min(len(stills) - 1, int(math.floor(t * 10)))]
+if clip:
+    # The still each slot's decoded frame really is, by pixel match (tools/match_video_frames_to_stills.py). The timestamp guess
+    # floor(10 t) is off by one for 8 of 12 slots of the wide clip (2026-11-30): harmless on consecutive stills, wrong on a wide path.
+    out = subprocess.run([sys.executable, os.path.join(os.path.dirname(__file__), "match_video_frames_to_stills.py"), clip, stills_dir,
+                          str(count), str(dur)], capture_output=True, text=True, check=True).stdout
+    for line in out.splitlines():
+        m = re.match(r"slot\s+(\d+) .* best\s+\d+ (\S+)", line)
+        if m:
+            name_of[f"frame_{int(m.group(1)) + 1:04d}"] = m.group(2)
+    assert len(name_of) == count, out
+else:
+    for k in range(count):
+        t = dur * (k + 0.5) / count
+        name_of[f"frame_{k + 1:04d}"] = stills[min(len(stills) - 1, int(math.floor(t * 10)))]
 
 os.makedirs(out_dir, exist_ok=True)
 lines = open(os.path.join(colmap_dir, "images.txt"), encoding="utf-8").read().split("\n")

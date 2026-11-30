@@ -1,0 +1,10 @@
+{
+  "name": "Bigsur360VideoWide",
+  "source": "D:\\users\\tj\\Projects\\_data360",
+  "imageDir": "bigsur_wide_video",
+  "video": "bigsur_wide_video/bigsur360_wide_4k.mp4",
+  "videoFrames": 12,
+  "videoCandidates": 1,
+  "images": [],
+  "_note": "The 360 video import on a WIDE path: the 80 wide-baseline Big Sur frames (the bigsur_wide subset; HF Jamesbass/bigsur-360-colmap, CC BY 4.0, credit 'Big Sur Cliff - 360 Drone COLMAP Reconstruction + Gaussian Splat' by Jamesbass) encoded 3840x1920 H.264 at 10 fps (8 s) like Bigsur360Video. Bigsur360Video's 12 frames sit on a short stretch of consecutive stills (centres 3% off COLMAP); this one checks whether that error was the baseline. Mounted from _data360/bigsur_wide_video (outside the repo)."
+}

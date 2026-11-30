@@ -43,6 +43,22 @@ comes from a large network, where splats render at 60+ fps in any WebGPU browser
 trend: feed-forward view synthesis now beats per-scene 3DGS at 64 views, which supports the AnySplat path (MIT, real splats) as a
 seconds-fast start that our training then refines.
 
+## Person masks (for the 360 operator and passers-by; 2026-11-29)
+
+The trainer can ignore masked pixels (&pixelmask=1, 2815f6c). For the mask itself, Tuvok (ML): no ML change needed - BackgroundRemovalPipeline
+runs any U2-Net / IS-Net-family ONNX; run it on the perspective views, not the equirect (the nadir, where the operator is, is the most
+distorted). Candidates and their terms (read at source):
+
+| Model | Code | Weights / data | Fit |
+|---|---|---|---|
+| RMBG 1.4 (ML's current pipeline) | - | non-commercial | No |
+| U2-Net human seg (Tuvok's pick: person-specific, varied poses) | Apache 2.0 | NO licence stated by the author; trained on the Supervisely Person Dataset, "made freely available ... for non-commercial purposes"; silent on trained models. The HF mirror's Apache 2.0 is the uploader's own claim | TJ's call |
+| MediaPipe Selfie | Apache 2.0 | Apache 2.0 | Clean, but trained on near, front-facing selfies: expected to fail looking down onto a head |
+| BiRefNet | MIT | reported MIT | Salient objects, not people: masks whatever stands out |
+
+Open: a model with clean weights that holds top-down people (candidates to check next: a COCO-trained person class, e.g. torchvision's
+DeepLabV3, BSD-3 weights), and 360 footage with an operator to test on.
+
 ## Training: faster and leaner (adoptable now)
 
 | Trainer | Licence | Reported (Mip-NeRF 360, RTX 4090) | What is new to us |

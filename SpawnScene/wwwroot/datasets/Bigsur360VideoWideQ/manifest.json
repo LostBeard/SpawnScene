@@ -1,0 +1,10 @@
+{
+  "name": "Bigsur360VideoWideQ",
+  "source": "D:\\users\\tj\\Projects\\_data360",
+  "imageDir": "bigsur_wide_video",
+  "video": "bigsur_wide_video/bigsur360_wide_4k_q.mp4",
+  "videoFrames": 12,
+  "videoCandidates": 1,
+  "images": [],
+  "_note": "Bigsur360VideoWide encoded near-lossless (H.264 CRF 8 instead of 20): does compression explain the video path's 2.7% centre error vs the stills' 0.01%? (HF Jamesbass/bigsur-360-colmap, CC BY 4.0, credit 'Big Sur Cliff - 360 Drone COLMAP Reconstruction + Gaussian Splat' by Jamesbass). Mounted from _data360/bigsur_wide_video."
+}

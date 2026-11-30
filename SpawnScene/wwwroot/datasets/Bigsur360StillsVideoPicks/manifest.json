@@ -1,0 +1,21 @@
+{
+  "name": "Bigsur360StillsVideoPicks",
+  "source": "D:\\users\\tj\\Projects\\_data360",
+  "imageDir": "bigsur_wide/images",
+  "pick": true,
+  "images": [
+    "bigsur_0706_003619.jpg",
+    "bigsur_0706_004550.jpg",
+    "bigsur_0706_005339.jpg",
+    "bigsur_0706_006262.jpg",
+    "bigsur_0706_007173.jpg",
+    "bigsur_0706_007985.jpg",
+    "bigsur_0706_008906.jpg",
+    "bigsur_0706_009833.jpg",
+    "bigsur_0706_010614.jpg",
+    "bigsur_0706_011531.jpg",
+    "bigsur_0706_012462.jpg",
+    "bigsur_0706_013263.jpg"
+  ],
+  "_note": "Control for the 360 video path: the SAME 12 frames the Bigsur360VideoWide clip's extractor takes, as 8K stills picked through the photo import (Bigsur360Stills used 12 other frames). Same centre error as the clip = these frames' geometry; much lower = the video pipeline. HF Jamesbass/bigsur-360-colmap, CC BY 4.0, credit 'Big Sur Cliff - 360 Drone COLMAP Reconstruction + Gaussian Splat' by Jamesbass. Mounted from _data360/bigsur_wide/images."
+}

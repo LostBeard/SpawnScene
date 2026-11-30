@@ -43,10 +43,10 @@
 		<PackageReference Include="SpawnDev.GameUI" Version="1.1.1" />
 		<!-- SPZ v4 attribute streams are zstd (Chrome's DecompressionStream has none). MIT, pure C#. -->
 		<PackageReference Include="ZstdSharp.Port" Version="0.8.8" />
-		<PackageReference Include="SpawnDev.ILGPU.ML" Version="5.8.45" />
+		<PackageReference Include="SpawnDev.ILGPU.ML" Version="5.8.46" />
 		<!-- Direct: SpawnScene writes its own ILGPU kernels and uses WebGPUBufferAccounting, so it names the ILGPU it is tested on
 		     (5.4.56: f64 on WebGPU is correct on Linux/Mesa browsers too - the bundle adjuster's doubles were f32-precise there). -->
-		<PackageReference Include="SpawnDev.ILGPU" Version="5.4.58" />
+		<PackageReference Include="SpawnDev.ILGPU" Version="5.4.60" />
 		<PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.DevServer" Version="10.0.12" PrivateAssets="all" />
 		<!-- 3.0.12+: earlier SpawnJS.Blazor asked only for SpawnJS 3.0.8, which lacks the 3.0.10 trim fix and the 3.0.11 browser-only
 		     assembly mark (3200 CA1416 warnings in this app). -->

@@ -690,6 +690,22 @@ public partial class Studio
                 $"[Train] {views.Count} targets at {w}x{h} uploaded in " +
                 $"{(DateTime.UtcNow - loadStart).TotalSeconds:F1}s");
 
+            // &personmask: people in the 360 views (the operator) get loss weight 0 - D-FINE + SAM 2 on the stack's own pixels (PersonMasks).
+            if (PersonMasks.Enabled && _trainer.PixelMaskActive)
+            {
+                var pano = views.Select((v, i) => (Index: i, Name: v.ImageName, Cam: v.Camera.ScaledTo(w, h), v.QuarterTurns))
+                    .Where(v => v.QuarterTurns == 0 && v.Cam.RigViewFromPano != null).Select(v => (v.Index, v.Name, v.Cam)).ToList();
+                if (pano.Count > 0)
+                {
+                    long px = (long)w * h;
+                    using var people = new PersonMasks(accel, _modelSource);
+                    await people.MaskAsync(_trainer, views.Count, pano,
+                        i => targets.View.SubView((streamStore != null ? streamStore.Slot(i) : i) * px, px).BaseView.Cast<int>(), w, h);
+                    await accel.SynchronizeAsync();   // the models' buffers are released when `people` goes; nothing may still read them
+                }
+                else Console.WriteLine("[PersonMask] no 360 views in this capture: nothing to mask");
+            }
+
             // -- Geometric learning rates --
             // Position is quoted in the reference relative to the scene extent, and the extent
             // it means is the camera rig, not the object: a rate in world units is meaningless

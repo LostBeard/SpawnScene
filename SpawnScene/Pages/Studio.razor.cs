@@ -274,6 +274,10 @@ public partial class Studio : IAsyncDisposable
         if (query.TryGetValue("videoframetimes", out var vftq)) VideoFrameExtractor.LogDisplayedFrameTimes = vftq is "1" or "true";
         // &pixelmask=1: the target's alpha weights the loss (SplatTrainerGpu.PixelMask) - masked pixels supervise nothing.
         if (query.TryGetValue("pixelmask", out var pmq)) SplatTrainerGpu.PixelMask = pmq is "1" or "true";
+        // &personmask=1 (&personbar=X): people in 360 views (the operator, passers-by) supervise nothing - D-FINE boxes -> SAM 2 (PersonMasks).
+        if (query.TryGetValue("personmask", out var psq) && psq is "1" or "true") { PersonMasks.Enabled = true; SplatTrainerGpu.PixelMask = true; }
+        if (query.TryGetValue("personbar", out var pbq) && float.TryParse(pbq, System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var pbv)) PersonMasks.DetectBar = Math.Clamp(pbv, 0.05f, 0.95f);
         // &nadirmask=D: 360 views' pixels within D degrees of straight down supervise nothing (NadirMask; the operator / tripod under the camera).
         if (query.TryGetValue("nadirmask", out var nmq) && float.TryParse(nmq, System.Globalization.NumberStyles.Float,
                 System.Globalization.CultureInfo.InvariantCulture, out var nmd)) SplatTrainerGpu.NadirMaskDeg = Math.Clamp(nmd, 0f, 89f);

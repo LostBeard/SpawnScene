@@ -315,6 +315,11 @@ Custom immediate-mode-style UI rendered entirely via WebGPU for VR compatibility
 - **SpawnDev.Blazor.BootRecovery** (WORKAROUND, dotnet/runtime#135090) recovers a boot file the browser cached as failed; it fired for real
   on the live site 2026-12-01.
 - The generate-room autotest's PASS waits for the scene's save, the viewer and the thumbnail (it used to race the OPFS save).
+- **`tools/_cdp_dataset.js <Dataset> <iterations>`: the iteration count is the 2nd POSITIONAL argument.** A `TRAIN=` env var is ignored; a log
+  that opens `=== <Dataset>, 0 iters ===` generated but never trained (two 2026-12-01 operator runs were untrained this way).
+- **`&nadirmask=D`** (opt-in, 25cef13): 360 views' pixels within D degrees of the panorama's straight-down direction get loss weight 0
+  (NadirMask; the masked unpack shader, x the alpha weight). TrainerGate "nadir mask", NadirMaskTests. The operator's head can reach near
+  the horizon on a handheld clip (Moscow360Metro), so the cap alone cannot remove a person: that is SAM 2's job.
 
 ### Disk hygiene (TJ, 2026-10-05)
 

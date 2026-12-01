@@ -320,6 +320,9 @@ Custom immediate-mode-style UI rendered entirely via WebGPU for VR compatibility
 - **`&nadirmask=D`** (opt-in, 25cef13): 360 views' pixels within D degrees of the panorama's straight-down direction get loss weight 0
   (NadirMask; the masked unpack shader, x the alpha weight). TrainerGate "nadir mask", NadirMaskTests. The operator's head can reach near
   the horizon on a handheld clip (Moscow360Metro), so the cap alone cannot remove a person: that is SAM 2's job.
+- **`&personmask=1`** (opt-in, e97c621, ML 5.8.54): D-FINE-S person boxes -> SAM 2.1 tiny box prompts on each 360 view's own GPU pixels,
+  folded into per-view 256x256 GPU masks (ViewMask; TrainerGate "view mask") that the masked unpack applies. Pair with `&nadirmask=25` for the
+  mount. Moscow A/B: removes the operator ghost and keeps the floor (cap 60 alone leaves floor junk) - Plans/operator-masking.md.
 
 ### Disk hygiene (TJ, 2026-10-05)
 

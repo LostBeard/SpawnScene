@@ -34,6 +34,22 @@ Wander pan-6).
    stacks (the mask is not in the stack's alpha, which a streamed upload would overwrite) and needs no mask files (360 views are JPEGs,
    which have no alpha).
 
+## Result 2026-12-01 (Moscow360Metro, 24 frames x Ring10 = 240 views, trained 3000; e97c621)
+
+Supervised PSNR / SSIM is against the FULL photos (operator included), so a masked arm can only lose where it ignored pixels; the up
+views are the control (nothing masked there). Judge the Wander views.
+
+| arm | all | down | ring | up | Wander |
+|---|---|---|---|---|---|
+| no mask | 26.14 / 0.908 | 26.27 | 26.04 | 26.79 | the operator trains in as a dark smear (pan-6, pan-5) |
+| `&nadirmask=60` | 21.05 / 0.840 | 12.48 | 21.41 | 26.78 | ghost gone; the floor under the rig is unsupervised and fills with purple/blue junk |
+| `&personmask=1&nadirmask=25` | 25.16 / 0.900 | 18.23 | 25.82 | 26.85 | ghost gone AND the floor kept; a few small bluish bits low in pan-6 |
+
+PersonMask cost: 27.6 s to load D-FINE-S + SAM 2.1 tiny, 25.0 s for 216 views (97 masked, 133 people; box IoU 0.83-0.99).
+
+**Next:** Bigsur360Stills (no operator - what does it mask?), then whether `&personmask=1&nadirmask=25` becomes the default for 360
+imports (it downloads ~200 MB of models once; ordinary photos are never touched).
+
 ## Order
 
 1. A/B with training (queued; the first two Moscow runs passed 0 iterations): no mask vs `&nadirmask=60`, Wander + supervised scores.

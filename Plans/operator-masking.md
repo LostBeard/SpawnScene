@@ -19,11 +19,16 @@ Wander pan-6).
    NadirMaskTests + TrainerGate "nadir mask".
 2. **SAM 2.1 hiera-tiny (SpawnDev.ILGPU.ML 5.8.54, Tuvok)** - `Sam2Segmenter.EncodeAsync(rgba, w, h)` once per view (~118 ms on the
    4070, WebGPU), `PredictAsync(embedding, points, probabilities, box, lowResLogits)` per prompt (32-80 ms). Exact parity with onnxruntime.
-3. **Prompts from "fixed to the camera"** (no guessing, no class labels): across a clip, the operator and the mount stay in the same
-   PANORAMA pixels while the scene moves. A per-pixel temporal variance of the equirect frames (GPU, over the frames the import already
-   decodes) is low there and high everywhere else (except featureless surfaces, which the lower hemisphere and the size of the region
-   disambiguate). The low-variance region's points in the lower hemisphere, projected into each Ring10 view (down + the 8 ring views; never
-   the up view), are SAM's include points; a few high-variance points are exclude points.
+3. **Prompts: D-FINE person boxes -> SAM box prompts** ("Grounded SAM"). ML already has `DetrDetectionPipeline` (D-FINE / RT-DETR,
+   Apache-2.0; Riker's AssistZ person detector since 2026-11-06). Checked offline on one Moscow frame cut into Ring10 views (D-FINE-S,
+   `onnx-community/dfine_s_coco-ONNX`, upstream `ustc-community/dfine-small-coco` Apache-2.0; onnxruntime CPU, the pipeline's
+   preprocessing): the DOWN view finds the operator seen from above at 0.80 with a tight box; h000 / h045 find his partial hat at
+   0.36 / 0.33; no false boxes in the other 6 views (a passer-by on the platform through a window is not flagged - correct, he is scene).
+   So: detect at bar 0.3 in the down view + the 8 ring views (never the up view), one SAM box prompt per box, and the mount is left to
+   the nadir cap (its blob sits outside the person box). Passers-by inside the scene are masked the same way - also right for splats.
+   - REJECTED: prompts from per-pixel temporal variance ("what stays fixed to the camera"). On Moscow the operator's body is low-variance,
+     but so are the plain ceiling, walls and floor (the camera barely translates), and his knit hat is HIGH variance (24 frames,
+     tools-free check 2026-12-01). The median frame keeps him perfectly, but it does not say where he is.
 4. **Mask storage: SAM's own 256x256 low-res output, per view, as u8 probabilities on the GPU** (64 KB a view; 15.7 MB for 240 views).
    The masked unpack samples it bilinearly at each pixel and multiplies the weight by (1 - p). Works for resident AND streamed target
    stacks (the mask is not in the stack's alpha, which a streamed upload would overwrite) and needs no mask files (360 views are JPEGs,
@@ -33,5 +38,5 @@ Wander pan-6).
 
 1. A/B with training (queued; the first two Moscow runs passed 0 iterations): no mask vs `&nadirmask=60`, Wander + supervised scores.
 2. With 5.8.54: SAM on a few Moscow frames with hand-picked points, to check the masks themselves (view them).
-3. The variance prompt + SAM + the low-res mask store in the unpack; TrainerGate case (mask sampled = host oracle; red check).
+3. D-FINE boxes + SAM + the low-res mask store in the unpack; TrainerGate case (mask sampled = host oracle; red check).
 4. A/B: none / cap / cap + SAM; then on Bigsur360Stills (no operator: the mask must change nothing there).

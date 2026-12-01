@@ -65,7 +65,10 @@ pending), prompted at the nadir of each 360 frame, its mask drawn into the views
 operator to test on. Tuvok (ML, 11-29): ML runs no SAM today; SAM 2.1 hiera-tiny's transformers.js-style ONNX
 pair (image encoder once a frame + prompt encoder / mask decoder per point) through ML's InferenceSession is ~1-2 days if op coverage
 holds, plus a parity test against onnxruntime; a native port ~3-5 days only if ONNX is slow; video memory is a later, larger step. He
-starts on footage + TJ's go.
+starts on footage + TJ's go. **12-01: go given** (TJ: no 360 footage of his own, "the internet does"). Test footage found and CC0:
+Wikimedia Commons "Moscow metro train Sokolniki interior shot on spherical camera 2023-03" by Svetlov Artem (3840x1920, 30 s, handheld;
+the operator - grey knit hat, phone - fills much of the lower half below the camera in every frame; the camera moves along the car).
+Dataset Moscow360Metro (mounted from _data360/commons). First run: the unmasked baseline (what the operator does to the scene).
 
 ## Training: faster and leaner (adoptable now)
 

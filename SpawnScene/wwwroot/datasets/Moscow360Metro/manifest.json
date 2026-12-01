@@ -1,0 +1,10 @@
+{
+  "name": "Moscow360Metro",
+  "source": "D:\\users\\tj\\Projects\\_data360",
+  "imageDir": "commons",
+  "video": "commons/moscow_metro_360.webm",
+  "videoFrames": 24,
+  "videoCandidates": 3,
+  "images": [],
+  "_note": "Operator-masking test footage: a handheld 360 walkthrough inside a stopped Moscow metro car, the camera's OPERATOR plainly visible below the camera in every frame (3840x1920, 30 s). 'Moscow metro train Sokolniki interior shot on spherical camera 2023-03' by Svetlov Artem, Wikimedia Commons, CC0 1.0 (https://commons.wikimedia.org/wiki/File:Moscow_metro_train_Sokolniki_interior_shot_on_spherical_camera_2023-03.MP4.webm). Mounted from _data360/commons (outside the repo)."
+}

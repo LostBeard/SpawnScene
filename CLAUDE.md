@@ -299,6 +299,23 @@ Custom immediate-mode-style UI rendered entirely via WebGPU for VR compatibility
   (`ProjectScene.Format = lod`, `scenes/{id}.spawnscene`) and always opened streamed.
 - Tests: LodLayoutTests / LodPagerSimTests / GpuLodLayoutTests (CPU accelerator); `LodLayoutRealSceneTests` is Explicit.
 
+### 360, masks and trainer experiments (2026-11-28 .. 12-01, Bones)
+
+- **360 import in the browser:** a 2:1 photo (OnFileSelected) or video (VideoFrameExtractor) becomes Ring10 views on the GPU
+  (Equirect360Converter + EquirectViewRenderer), each with its rig; RigCompletion places the views SfM misses. Datasets: Bigsur360Stills
+  (picked 8K stills), Bigsur360Video / Bigsur360VideoWide (4K clips). vs COLMAP both paths: rotation ~0.07 deg, centres < 0.05%.
+- **Evaluating video against stills:** take each frame's identity from the PIPELINE, never from a schedule. `&videoframetimes=1` logs the
+  frame the browser shows per slot (requestVideoFrameCallback mediaTime); feed it to tools/map_video360_frames.py as MAP_MEDIA_TIMES. Two
+  days of "the video path is 3% off" were this evaluation mapping frames to the wrong stills (Research/360-video-2026-10-15.md, top).
+- **Opt-ins, measured, not defaults:** `&pixelmask=1` (the target's alpha weights the loss: masked pixels supervise nothing; TrainerGate
+  "pixel mask"); `&mvdensify=K` (FastGS multi-view densify gate: -34% splats for -0.1..-0.17 dB, or equal quality with -8% splats);
+  `&tbwd=1` (PERF-GS transposed backward: correct, 2-10% SLOWER than the subgroup backward on WebGPU - Plans/transposed-backward.md).
+- **Person / operator masks:** SAM 2 (Apache 2.0 weights, promptable at the 360 nadir) is the clean model; Tuvok estimates 1-2 days for ML
+  ONNX image mode; waits on TJ's go and footage with an operator (Research/splat-landscape-2026-11-28.md).
+- **SpawnDev.Blazor.BootRecovery** (WORKAROUND, dotnet/runtime#135090) recovers a boot file the browser cached as failed; it fired for real
+  on the live site 2026-12-01.
+- The generate-room autotest's PASS waits for the scene's save, the viewer and the thumbnail (it used to race the OPFS save).
+
 ### Disk hygiene (TJ, 2026-10-05)
 
 One publish folder per purpose (`_pub_tuvok_est` 8104, `_pub_tuvok_gate` 8105), overwritten; every harness run deletes

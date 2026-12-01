@@ -27,7 +27,56 @@ public sealed partial class SplatTrainerGpu
     public static float NadirMaskDeg { get; set; }
 
     float[]?[]? _viewPano;   // per training view: pano_from_pixel at the trainer's resolution (NadirMask.PanoFromPixel), null = no cap
-    GPUBuffer? _nadirBuf;    // 4 x vec4: the current view's three matrix rows, then (enabled, cos lo, cos hi, width)
+    GPUBuffer? _nadirBuf;    // 5 x vec4: the current view's three matrix rows, (cap on, cos lo, cos hi, width), (view mask on, view, height, 0)
+    MemoryBuffer1D<uint, Stride1D.Dense>? _viewMasks;   // ViewMask store: per view 256 x 256 bytes (p x 255), 0 = nothing to mask
+    MemoryBuffer1D<uint, Stride1D.Dense>? _noViewMasks; // a 1-word stand-in bound when no store exists (the binding is static)
+    bool[]? _viewHasMask;
+
+    /// <summary>
+    /// Make room for <paramref name="views"/> view masks (<see cref="ViewMask"/>), all empty. Indexed like the target stack's views.
+    /// Needs the pixel mask (<see cref="PixelMask"/>) - the masks multiply the same weight.
+    /// </summary>
+    public void EnsureViewMasks(int views)
+    {
+        long words = (long)Math.Max(1, views) * ViewMask.WordsPerView;
+        if (_viewMasks == null || _viewMasks.Length < words)
+        {
+            _viewMasks?.Dispose();
+            _viewMasks = _gpu.WebGPUAccelerator.Allocate1D<uint>(words);
+        }
+        _viewMasks.MemSetToZero();
+        _viewHasMask = new bool[Math.Max(1, views)];
+    }
+
+    /// <summary>Fold one SAM low-res logit plane (256 x 256, on the device) into view <paramref name="view"/>'s mask (max of probabilities).</summary>
+    public void AddViewMaskLogits(int view, ArrayView1D<float, Stride1D.Dense> logits256)
+    {
+        if (_viewMasks == null || _viewHasMask == null || view < 0 || view >= _viewHasMask.Length)
+            throw new InvalidOperationException($"no view mask store for view {view} (EnsureViewMasks)");
+        ViewMask.AddLogits(_gpu.WebGPUAccelerator, logits256, _viewMasks.View, view);
+        _viewHasMask[view] = true;
+    }
+
+    /// <summary>Tests: set view <paramref name="view"/>'s mask bytes (256 x 256) directly.</summary>
+    public void SetViewMaskBytes(int view, byte[] mask)
+    {
+        if (_viewMasks == null || _viewHasMask == null) throw new InvalidOperationException("no view mask store (EnsureViewMasks)");
+        if (mask.Length != ViewMask.PixelsPerView) throw new ArgumentException($"mask is {mask.Length} bytes, expected {ViewMask.PixelsPerView}");
+        var words = new uint[ViewMask.WordsPerView];
+        Buffer.BlockCopy(mask, 0, words, 0, mask.Length);
+        _viewMasks.View.SubView((long)view * ViewMask.WordsPerView, ViewMask.WordsPerView).CopyFromCPU(words);
+        _viewHasMask[view] = true;
+    }
+
+    /// <summary>Tests: view <paramref name="view"/>'s mask bytes.</summary>
+    public async Task<byte[]> ReadViewMaskAsync(int view)
+    {
+        await _gpu.WebGPUAccelerator.SynchronizeAsync();
+        var words = await _viewMasks!.CopyToHostAsync<uint>((long)view * ViewMask.WordsPerView, ViewMask.WordsPerView);
+        var bytes = new byte[ViewMask.PixelsPerView];
+        Buffer.BlockCopy(words, 0, bytes, 0, bytes.Length);
+        return bytes;
+    }
 
     /// <summary>
     /// The views' pano_from_pixel matrices (<see cref="NadirMask.PanoFromPixel"/> of each camera scaled to the trainer's resolution), indexed
@@ -46,9 +95,11 @@ public sealed partial class SplatTrainerGpu
     /// <summary>The nadir uniform for <paramref name="viewIndex"/> (a view index, not a streamed slot), before its unpack.</summary>
     void WriteNadirFor(int viewIndex)
     {
-        _nadirBuf ??= _device!.CreateBuffer(new GPUBufferDescriptor { Size = 64, Usage = GPUBufferUsage.Uniform | GPUBufferUsage.CopyDst });
+        _nadirBuf ??= _device!.CreateBuffer(new GPUBufferDescriptor { Size = 80, Usage = GPUBufferUsage.Uniform | GPUBufferUsage.CopyDst });
+        bool hasMask = _viewHasMask != null && viewIndex >= 0 && viewIndex < _viewHasMask.Length && _viewHasMask[viewIndex];
+        WriteVec4(_nadirBuf, hasMask ? 1f : 0f, viewIndex, _height, 0, 64);
         var m = NadirMaskDeg > 0 && _viewPano != null && viewIndex >= 0 && viewIndex < _viewPano.Length ? _viewPano[viewIndex] : null;
-        if (m == null) { WriteVec4(_nadirBuf, 0, 0, 0, 0, 48); return; }
+        if (m == null) { WriteVec4(_nadirBuf, 0, 0, 0, _width, 48); return; }
         var (lo, hi) = NadirMask.Cosines(NadirMaskDeg);
         WriteVec4(_nadirBuf, m[0], m[1], m[2], 0, 0);
         WriteVec4(_nadirBuf, m[3], m[4], m[5], 0, 16);
@@ -98,7 +149,8 @@ public sealed partial class SplatTrainerGpu
         if (!_maskBuilt) return System.Array.Empty<GPUBindGroupEntry>();
         EnsurePixelWeights();
         WriteNadirFor(viewIndex);
-        return new[] { Buf(3, _pixW!.GetGPUBuffer()!), Buf(4, _nadirBuf!) };
+        _noViewMasks ??= _gpu.WebGPUAccelerator.Allocate1D<uint>(1);
+        return new[] { Buf(3, _pixW!.GetGPUBuffer()!), Buf(4, _nadirBuf!), Buf(5, (_viewMasks ?? _noViewMasks).GetGPUBuffer()!) };
     }
 
     /// <summary>
@@ -139,6 +191,7 @@ public sealed partial class SplatTrainerGpu
         _pixW?.Dispose(); _pixW = null;
         _maskRender?.Dispose(); _maskGrad?.Dispose(); _maskDims?.Destroy(); _maskDims?.Dispose();
         _nadirBuf?.Destroy(); _nadirBuf?.Dispose(); _nadirBuf = null;
+        _viewMasks?.Dispose(); _viewMasks = null; _noViewMasks?.Dispose(); _noViewMasks = null; _viewHasMask = null;
     }
 
     const string UnpackTargetMaskedWgsl = @"
@@ -146,7 +199,13 @@ public sealed partial class SplatTrainerGpu
 @group(0) @binding(1) var<storage, read_write> dst  : array<f32>;   // one frame of float RGB
 @group(0) @binding(2) var<uniform>             dims : vec4<u32>;    // x=pixels y=dstOff z=srcOff
 @group(0) @binding(3) var<storage, read_write> wout : array<f32>;   // the frame's weight: alpha / 255 (SplatTrainerGpu.PixelMask)
-@group(0) @binding(4) var<uniform>             nad  : array<vec4<f32>, 4>;   // pano_from_pixel rows; (enabled, cos lo, cos hi, width) - NadirMask
+@group(0) @binding(4) var<uniform>             nad  : array<vec4<f32>, 5>;   // pano_from_pixel rows; (cap on, cos lo, cos hi, width); (view mask on, view, height, 0)
+@group(0) @binding(5) var<storage, read>       vm   : array<u32>;            // ViewMask store: 256 x 256 bytes a view
+
+fn vm_byte(base : u32, x : u32, y : u32) -> f32 {
+    let i = base + y * 256u + x;
+    return f32((vm[i >> 2u] >> ((i & 3u) * 8u)) & 255u);
+}
 
 @compute @workgroup_size(64)
 fn unpack_target(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups) nwg : vec3<u32>) {
@@ -168,6 +227,20 @@ fn unpack_target(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_wo
             let c = d.y / sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
             let t = clamp((c - nad[3].y) / (nad[3].z - nad[3].y), 0.0, 1.0);
             k = k * (1.0 - t * t * (3.0 - 2.0 * t));
+        }
+        if (nad[4].x > 0.5) {
+            // View mask (ViewMask.Sample is the host oracle): bilinear on 256 x 256 bytes, half-pixel centres, edges clamped.
+            let wd = u32(nad[3].w);
+            let fx = clamp((f32(p % wd) + 0.5) * 256.0 / nad[3].w - 0.5, 0.0, 255.0);
+            let fy = clamp((f32(p / wd) + 0.5) * 256.0 / nad[4].z - 0.5, 0.0, 255.0);
+            let x0 = u32(floor(fx)); let y0 = u32(floor(fy));
+            let x1 = min(x0 + 1u, 255u); let y1 = min(y0 + 1u, 255u);
+            let tx = fx - f32(x0); let ty = fy - f32(y0);
+            let base = u32(nad[4].y) * 65536u;
+            let a = vm_byte(base, x0, y0); let b = vm_byte(base, x1, y0);
+            let c = vm_byte(base, x0, y1); let d = vm_byte(base, x1, y1);
+            let top = a + (b - a) * tx; let bot = c + (d - c) * tx;
+            k = k * (1.0 - (top + (bot - top) * ty) / 255.0);
         }
         wout[p] = k;
     }

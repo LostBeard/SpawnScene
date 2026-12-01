@@ -361,6 +361,9 @@ public partial class Studio
             // -- Nadir mask (&nadirmask): the shader's cap vs the host oracle, x the alpha; red checks (masks something; off = alpha) --
             if (!await NadirMaskGateAsync(n, cam)) return;
 
+            // -- View masks (SAM's 256x256 per view): the shader's bilinear vs ViewMask.Sample, the WebGPU logit fold; red checks --
+            if (!await ViewMaskGateAsync(n, cam)) return;
+
             // -- Per-photo exposure: a known colour transform of the scene's own render is recovered --
             if (!await ExposureGateAsync(trainer, splatBuf, n, cam, depthNear, depthFar)) return;
 

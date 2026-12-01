@@ -70,7 +70,7 @@ public sealed class PersonMasks : IDisposable
         _lowRes ??= _accel.Allocate1D<float>((long)Sam2Segmenter.MaskCount * ViewMask.PixelsPerView);
         trainer.EnsureViewMasks(viewCount);   // indexed like the whole target stack
 
-        int masked = 0, boxes = 0, looked = 0;
+        int masked = 0, boxes = 0, looked = 0, small = 0;
         var t1 = DateTime.UtcNow;
         foreach (var (index, name, cam) in views)
         {
@@ -78,7 +78,9 @@ public sealed class PersonMasks : IDisposable
             looked++;
             var rgba = pixels(index);
             var found = await _detector!.DetectAsync(rgba, w, h, DetectBar);
-            var people = found.Objects.Where(o => o.ClassId == 0).ToList();
+            var all = found.Objects.Where(o => o.ClassId == 0).ToList();
+            var people = all.Where(o => PersonBoxFilter.Keep(o.Width, o.Height, w, h)).ToList();   // the operator is large; scenery false boxes are small
+            small += all.Count - people.Count;
             if (people.Count == 0) continue;
             using var emb = await _sam!.EncodeAsync(rgba, w, h);
             var notes = new List<string>();
@@ -96,7 +98,7 @@ public sealed class PersonMasks : IDisposable
             if (notes.Any(n => n.Contains("iou"))) masked++;
         }
         Console.WriteLine($"[PersonMask] {masked} of {looked} views masked ({boxes} people) in {(DateTime.UtcNow - t1).TotalSeconds:F1}s " +
-            $"(bar {DetectBar:G3}; the up view is skipped)");
+            $"(bar {DetectBar:G3}; {small} box(es) under {PersonBoxFilter.MinAreaFraction:P1} of a view skipped; the up view is skipped)");
         return masked;
     }
 

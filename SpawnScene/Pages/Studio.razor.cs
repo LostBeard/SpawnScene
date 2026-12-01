@@ -278,6 +278,8 @@ public partial class Studio : IAsyncDisposable
         if (query.TryGetValue("personmask", out var psq) && psq is "1" or "true") { PersonMasks.Enabled = true; SplatTrainerGpu.PixelMask = true; }
         if (query.TryGetValue("personbar", out var pbq) && float.TryParse(pbq, System.Globalization.NumberStyles.Float,
                 System.Globalization.CultureInfo.InvariantCulture, out var pbv)) PersonMasks.DetectBar = Math.Clamp(pbv, 0.05f, 0.95f);
+        if (query.TryGetValue("personminarea", out var pmaq) && float.TryParse(pmaq, System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var pmav)) PersonBoxFilter.MinAreaFraction = Math.Clamp(pmav, 0f, 1f);
         // &nadirmask=D: 360 views' pixels within D degrees of straight down supervise nothing (NadirMask; the operator / tripod under the camera).
         if (query.TryGetValue("nadirmask", out var nmq) && float.TryParse(nmq, System.Globalization.NumberStyles.Float,
                 System.Globalization.CultureInfo.InvariantCulture, out var nmd)) SplatTrainerGpu.NadirMaskDeg = Math.Clamp(nmd, 0f, 89f);

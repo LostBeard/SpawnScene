@@ -20,6 +20,42 @@ public sealed partial class SplatTrainerGpu
     /// <summary><c>&amp;pixelmask=1</c>: the target's alpha weights the loss (read when the pipelines are built).</summary>
     public static bool PixelMask { get; set; }
 
+    /// <summary>
+    /// <c>&amp;nadirmask=D</c> (implies the pixel mask): a 360 view's pixels within D degrees of its panorama's straight-down direction
+    /// get weight 0 (<see cref="NadirMask"/>), multiplied into the alpha weight. 0 = off. Needs <see cref="SetViewPanoMatrices"/>.
+    /// </summary>
+    public static float NadirMaskDeg { get; set; }
+
+    float[]?[]? _viewPano;   // per training view: pano_from_pixel at the trainer's resolution (NadirMask.PanoFromPixel), null = no cap
+    GPUBuffer? _nadirBuf;    // 4 x vec4: the current view's three matrix rows, then (enabled, cos lo, cos hi, width)
+
+    /// <summary>
+    /// The views' pano_from_pixel matrices (<see cref="NadirMask.PanoFromPixel"/> of each camera scaled to the trainer's resolution), indexed
+    /// like the target stack's views; a null entry (an ordinary photo) is not capped. Used when <see cref="NadirMaskDeg"/> &gt; 0.
+    /// </summary>
+    public void SetViewPanoMatrices(IReadOnlyList<float[]?>? matrices) => _viewPano = matrices?.ToArray();
+
+    /// <summary>The working view's weights (tests: the TrainerGate's nadir case reads what the masked unpack wrote).</summary>
+    public async Task<float[]> ReadPixelWeightsAsync()
+    {
+        if (!_maskBuilt) throw new InvalidOperationException("pixel mask is off (&pixelmask=1)");
+        await _gpu.WebGPUAccelerator.SynchronizeAsync();
+        return await _pixW!.CopyToHostAsync<float>(0, (long)_width * _height);
+    }
+
+    /// <summary>The nadir uniform for <paramref name="viewIndex"/> (a view index, not a streamed slot), before its unpack.</summary>
+    void WriteNadirFor(int viewIndex)
+    {
+        _nadirBuf ??= _device!.CreateBuffer(new GPUBufferDescriptor { Size = 64, Usage = GPUBufferUsage.Uniform | GPUBufferUsage.CopyDst });
+        var m = NadirMaskDeg > 0 && _viewPano != null && viewIndex >= 0 && viewIndex < _viewPano.Length ? _viewPano[viewIndex] : null;
+        if (m == null) { WriteVec4(_nadirBuf, 0, 0, 0, 0, 48); return; }
+        var (lo, hi) = NadirMask.Cosines(NadirMaskDeg);
+        WriteVec4(_nadirBuf, m[0], m[1], m[2], 0, 0);
+        WriteVec4(_nadirBuf, m[3], m[4], m[5], 0, 16);
+        WriteVec4(_nadirBuf, m[6], m[7], m[8], 0, 32);
+        WriteVec4(_nadirBuf, 1f, lo, hi, _width, 48);
+    }
+
     GPUComputePipeline? _maskRender, _maskGrad;
     MemoryBuffer1D<float, Stride1D.Dense>? _pixW;   // 1 per pixel: the working view's weight (alpha / 255)
     GPUBuffer? _maskDims;                            // its own: the loss writes _lossDimsBuf just before L1
@@ -30,16 +66,17 @@ public sealed partial class SplatTrainerGpu
 
     void BuildPixelMask()
     {
-        _maskBuilt = PixelMask;
+        _maskBuilt = PixelMask || NadirMaskDeg > 0;
         if (!_maskBuilt) return;
         _maskRender = MakePipeline(MaskRenderWgsl, "mask_render");
         _maskGrad = MakePipeline(MaskGradWgsl, "mask_grad");
         _maskDims ??= _device!.CreateBuffer(new GPUBufferDescriptor { Size = 16, Usage = GPUBufferUsage.Uniform | GPUBufferUsage.CopyDst });
-        Console.WriteLine("[Trainer] pixel mask: the target's alpha weights the loss");
+        Console.WriteLine("[Trainer] pixel mask: the target's alpha weights the loss" +
+            (NadirMaskDeg > 0 ? $", times a nadir cap of {NadirMaskDeg:G4} deg on 360 views (NadirMask)" : ""));
     }
 
     /// <summary>The unpack shader: the plain one, or (pixel mask) the one that also writes the weight and pre-multiplies the photo.</summary>
-    string UnpackTargetSource() => PixelMask ? UnpackTargetMaskedWgsl : SplatTrainerShaders.UnpackTarget;
+    string UnpackTargetSource() => PixelMask || NadirMaskDeg > 0 ? UnpackTargetMaskedWgsl : SplatTrainerShaders.UnpackTarget;
 
     void EnsurePixelWeights()
     {
@@ -56,11 +93,12 @@ public sealed partial class SplatTrainerGpu
     }
 
     /// <summary>The extra binding of the masked unpack (its weight output).</summary>
-    GPUBindGroupEntry[] UnpackMaskExtra()
+    GPUBindGroupEntry[] UnpackMaskExtra(int viewIndex)
     {
         if (!_maskBuilt) return System.Array.Empty<GPUBindGroupEntry>();
         EnsurePixelWeights();
-        return new[] { Buf(3, _pixW!.GetGPUBuffer()!) };
+        WriteNadirFor(viewIndex);
+        return new[] { Buf(3, _pixW!.GetGPUBuffer()!), Buf(4, _nadirBuf!) };
     }
 
     /// <summary>
@@ -100,6 +138,7 @@ public sealed partial class SplatTrainerGpu
     {
         _pixW?.Dispose(); _pixW = null;
         _maskRender?.Dispose(); _maskGrad?.Dispose(); _maskDims?.Destroy(); _maskDims?.Dispose();
+        _nadirBuf?.Destroy(); _nadirBuf?.Dispose(); _nadirBuf = null;
     }
 
     const string UnpackTargetMaskedWgsl = @"
@@ -107,6 +146,7 @@ public sealed partial class SplatTrainerGpu
 @group(0) @binding(1) var<storage, read_write> dst  : array<f32>;   // one frame of float RGB
 @group(0) @binding(2) var<uniform>             dims : vec4<u32>;    // x=pixels y=dstOff z=srcOff
 @group(0) @binding(3) var<storage, read_write> wout : array<f32>;   // the frame's weight: alpha / 255 (SplatTrainerGpu.PixelMask)
+@group(0) @binding(4) var<uniform>             nad  : array<vec4<f32>, 4>;   // pano_from_pixel rows; (enabled, cos lo, cos hi, width) - NadirMask
 
 @compute @workgroup_size(64)
 fn unpack_target(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups) nwg : vec3<u32>) {
@@ -118,7 +158,19 @@ fn unpack_target(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_wo
     dst[o + 0u] = f32(v & 255u) / 255.0;
     dst[o + 1u] = f32((v >> 8u) & 255u) / 255.0;
     dst[o + 2u] = f32((v >> 16u) & 255u) / 255.0;
-    if (dims.y == 0u) { wout[p] = f32((v >> 24u) & 255u) / 255.0; }
+    if (dims.y == 0u) {
+        var k = f32((v >> 24u) & 255u) / 255.0;
+        if (nad[3].x > 0.5) {
+            // Nadir cap (NadirMask.Weight is the host oracle): the pixel's ray in its panorama, its cosine to straight down (+y).
+            let wd = u32(nad[3].w);
+            let q = vec3<f32>(f32(p % wd) + 0.5, f32(p / wd) + 0.5, 1.0);
+            let d = vec3<f32>(dot(nad[0].xyz, q), dot(nad[1].xyz, q), dot(nad[2].xyz, q));
+            let c = d.y / sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+            let t = clamp((c - nad[3].y) / (nad[3].z - nad[3].y), 0.0, 1.0);
+            k = k * (1.0 - t * t * (3.0 - 2.0 * t));
+        }
+        wout[p] = k;
+    }
 }
 ";
 

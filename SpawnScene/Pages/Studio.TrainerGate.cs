@@ -358,6 +358,9 @@ public partial class Studio
             // -- Pixel mask (&pixelmask): masked pixels reach no gradient; red check without the mask --
             if (!await PixelMaskGateAsync(packedDc, n, cam, depthNear, depthFar)) return;
 
+            // -- Nadir mask (&nadirmask): the shader's cap vs the host oracle, x the alpha; red checks (masks something; off = alpha) --
+            if (!await NadirMaskGateAsync(n, cam)) return;
+
             // -- Per-photo exposure: a known colour transform of the scene's own render is recovered --
             if (!await ExposureGateAsync(trainer, splatBuf, n, cam, depthNear, depthFar)) return;
 

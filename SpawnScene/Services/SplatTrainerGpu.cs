@@ -1229,6 +1229,7 @@ public sealed partial class SplatTrainerGpu : IDisposable
 
     public void SetTargetFrom(MemoryBuffer1D<uint, Stride1D.Dense> stack, int viewIndex)
     {
+        int view = viewIndex;   // the view (the nadir cap's matrix), before a streamed stack turns it into a slot
         if (StreamedTargets is { } st && ReferenceEquals(stack, st.Buffer)) viewIndex = st.Slot(viewIndex);
         long pixels = (long)_width * _height;
         long off = (long)viewIndex * pixels;
@@ -1246,7 +1247,7 @@ public sealed partial class SplatTrainerGpu : IDisposable
         DispatchLinear(_unpackTarget!, pixels, new[]
         {
             Buf(0, stack.GetGPUBuffer()!), Buf(1, _target!.GetGPUBuffer()!), Buf(2, _dimsBuf!),
-        }.Concat(UnpackMaskExtra()).ToArray());
+        }.Concat(UnpackMaskExtra(view)).ToArray());
     }
 
     /// <summary>

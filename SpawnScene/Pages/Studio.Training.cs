@@ -665,6 +665,14 @@ public partial class Studio
                 Console.WriteLine($"[Train] {views.Count} views at {w}x{h} need {(long)views.Count * viewBytes / (1024 * 1024)} MiB; " +
                     $"{residentSlots} stay on the GPU ({MaxTargetStackBytes / (1024 * 1024)} MiB budget), the rest stream from browser memory");
 
+            // &nadirmask: each 360 view's pano_from_pixel at the training resolution (NadirMask); a turned or ordinary view is not capped.
+            if (SplatTrainerGpu.NadirMaskDeg > 0)
+            {
+                var pano = views.Select(v => v.QuarterTurns == 0 ? NadirMask.PanoFromPixel(v.Camera.ScaledTo(w, h)) : null).ToList();
+                _trainer.SetViewPanoMatrices(pano);
+                Console.WriteLine($"[Train] nadir mask: {pano.Count(m => m != null)} of {views.Count} views capped at {SplatTrainerGpu.NadirMaskDeg:G4} deg from straight down");
+            }
+
             var loadStart = DateTime.UtcNow;
             for (int i = 0; i < views.Count; i++)
             {

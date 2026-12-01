@@ -274,6 +274,9 @@ public partial class Studio : IAsyncDisposable
         if (query.TryGetValue("videoframetimes", out var vftq)) VideoFrameExtractor.LogDisplayedFrameTimes = vftq is "1" or "true";
         // &pixelmask=1: the target's alpha weights the loss (SplatTrainerGpu.PixelMask) - masked pixels supervise nothing.
         if (query.TryGetValue("pixelmask", out var pmq)) SplatTrainerGpu.PixelMask = pmq is "1" or "true";
+        // &nadirmask=D: 360 views' pixels within D degrees of straight down supervise nothing (NadirMask; the operator / tripod under the camera).
+        if (query.TryGetValue("nadirmask", out var nmq) && float.TryParse(nmq, System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var nmd)) SplatTrainerGpu.NadirMaskDeg = Math.Clamp(nmd, 0f, 89f);
         // &tbwd=1: the transposed (per-splat) raster backward (SplatTrainerGpu.Transposed; Plans/transposed-backward.md).
         if (query.TryGetValue("tbwd", out var tbq)) SplatTrainerGpu.TransposedBackward = tbq is "1" or "true";
         // &mvdensify=K (&mvthresh=X, &mvmin=N): FastGS multi-view consistent densification (Studio.Training MultiViewDensifyViews).

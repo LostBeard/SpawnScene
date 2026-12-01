@@ -47,7 +47,11 @@ views are the control (nothing masked there). Judge the Wander views.
 
 PersonMask cost: 27.6 s to load D-FINE-S + SAM 2.1 tiny, 25.0 s for 216 views (97 masked, 133 people; box IoU 0.83-0.99).
 
-**Next:** Bigsur360Stills (no operator - what does it mask?), then whether `&personmask=1&nadirmask=25` becomes the default for 360
+**Bigsur360Stills (no person anywhere), 2026-12-01:** 9 of 108 views masked, 15 boxes, ALL false - sea rocks / foam at
+scores up to 0.72, boxes 0.07-1.5% of a view (masks 0.0-0.9%). The operator's boxes are 8-30%, so PersonBoxFilter (dde81ac) skips boxes
+under 3% of a view (`&personminarea`). A distant passer-by is no longer masked; the operator, in every frame, is the target.
+
+**Next (was):** Bigsur360Stills (no operator - what does it mask?), then whether `&personmask=1&nadirmask=25` becomes the default for 360
 imports (it downloads ~200 MB of models once; ordinary photos are never touched).
 
 ## Order

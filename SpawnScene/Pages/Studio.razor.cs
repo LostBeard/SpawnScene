@@ -270,6 +270,8 @@ public partial class Studio : IAsyncDisposable
         if (query.TryGetValue("rigcomplete", out var rcq)) MultiViewGenerationService.RigCompletionEnabled = rcq is not ("0" or "false");
         // &mcmc=1: MCMC density (Studio.Training McmcOption) instead of clone/split/prune.
         if (query.TryGetValue("mcmc", out var mcq)) McmcOption = mcq is "1" or "true";
+        // &videoframetimes=1 (diagnostic): log the frame the browser really shows for each extracted video slot (VideoFrameExtractor).
+        if (query.TryGetValue("videoframetimes", out var vftq)) VideoFrameExtractor.LogDisplayedFrameTimes = vftq is "1" or "true";
         // &pixelmask=1: the target's alpha weights the loss (SplatTrainerGpu.PixelMask) - masked pixels supervise nothing.
         if (query.TryGetValue("pixelmask", out var pmq)) SplatTrainerGpu.PixelMask = pmq is "1" or "true";
         // &tbwd=1: the transposed (per-splat) raster backward (SplatTrainerGpu.Transposed; Plans/transposed-backward.md).

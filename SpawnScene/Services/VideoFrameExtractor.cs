@@ -141,6 +141,7 @@ public sealed class VideoFrameExtractor
                 // The winner's own sums identify the frame for the "decoder is not seeking" check below.
                 signatures.Add((r[3 * best], r[3 * best + 1], r[3 * best + 2]));
                 if (best != cand - 1) await SeekAsync(video, bestT);   // the last candidate is already on screen
+                if (LogDisplayedFrameTimes) await LogDisplayedFrameAsync(video, k, bestT);
                 if (converter != null)
                 {
                     foreach (var v in await converter.ConvertAsync(video, W, H, $"frame_{k + 1:D4}"))
@@ -179,6 +180,29 @@ public sealed class VideoFrameExtractor
 
     /// <summary>Seek and wait for 'seeked'. MEASURED in this Chrome: the element already shows the sought frame then (waiting for
     /// requestVideoFrameCallback cost ~0.75 s a seek - it never fires for a frame already presented).</summary>
+    /// <summary>
+    /// <c>&amp;videoframetimes=1</c> (diagnostic): log, per slot, the presentation time of the frame the browser actually shows after the seek
+    /// (requestVideoFrameCallback's mediaTime) - the frame an evaluation must compare against. A seek to t inside a frame interval may show
+    /// either neighbour depending on the decoder; a pose check that assumes one rule can blame the pipeline for its own mapping.
+    /// </summary>
+    public static bool LogDisplayedFrameTimes { get; set; }
+
+    /// <summary>Re-seek to <paramref name="t"/> (the same frame stays on screen) with a frame callback armed, and log its mediaTime.</summary>
+    static async Task LogDisplayedFrameAsync(HTMLVideoElement video, int slot, double t)
+    {
+        if (!video.SupportsRequestVideoFrameCallback) { Console.WriteLine("[Video] displayed frame: requestVideoFrameCallback unsupported"); return; }
+        var shown = new TaskCompletionSource<double>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var cb = new ActionCallback<double, VideoFrameMetadata>((now, meta) =>
+        {
+            using (meta) shown.TrySetResult(meta.MediaTime);
+        });
+        video.RequestVideoFrameCallback(cb);
+        await SeekAsync(video, t);
+        var done = await Task.WhenAny(shown.Task, Task.Delay(1500));
+        Console.WriteLine($"[Video] slot {slot}: asked {t:F4} s, displayed frame mediaTime " +
+            (done == shown.Task ? $"{shown.Task.Result:F4} s" : "n/a (no frame callback within 1.5 s)"));
+    }
+
     static Task SeekAsync(HTMLVideoElement video, double t) => WhenAsync(video, loaded: false, () => video.CurrentTime = t, "");
 
     /// <summary>Run <paramref name="start"/> and wait for 'loadeddata' (or 'error') / 'seeked'.</summary>

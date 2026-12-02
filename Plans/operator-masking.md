@@ -51,8 +51,15 @@ PersonMask cost: 27.6 s to load D-FINE-S + SAM 2.1 tiny, 25.0 s for 216 views (9
 scores up to 0.72, boxes 0.07-1.5% of a view (masks 0.0-0.9%). The operator's boxes are 8-30%, so PersonBoxFilter (dde81ac) skips boxes
 under 3% of a view (`&personminarea`). A distant passer-by is no longer masked; the operator, in every frame, is the target.
 
-**Next (was):** Bigsur360Stills (no operator - what does it mask?), then whether `&personmask=1&nadirmask=25` becomes the default for 360
-imports (it downloads ~200 MB of models once; ordinary photos are never touched).
+**Bigsur360Stills rerun WITH the filter (21:54, publish43):** 0 of 108 views masked; the 15 false boxes all skipped (5.9 s + 26.9 s
+model load). Person masks: right on both captures so far (Moscow: operator removed; Bigsur: nothing touched).
+
+**NEXT (2026-12-02):**
+1. Bigsur360Stills trained (e.g. 3000) with vs without `&nadirmask=25` (+ `&personmask=1` in both): does the 25-deg cap cost real
+   scenery (the ground under the camera)? Judge Wander + the ring / down views.
+2. If the cap is neutral there: make `&personmask=1&nadirmask=25` the DEFAULT for 360 imports only (views with RigViewFromPano;
+   ordinary photos untouched), `&personmask=0` / `&nadirmask=0` to opt out. Cost: ~200 MB of models once (OPFS cached), ~30 s load
+   + ~0.1-0.25 s a view. Then an upgrade-check pass + deploy + live drive.
 
 ## Order
 

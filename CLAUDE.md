@@ -323,6 +323,8 @@ Custom immediate-mode-style UI rendered entirely via WebGPU for VR compatibility
 - **`&personmask=1`** (opt-in, e97c621, ML 5.8.54): D-FINE-S person boxes -> SAM 2.1 tiny box prompts on each 360 view's own GPU pixels,
   folded into per-view 256x256 GPU masks (ViewMask; TrainerGate "view mask") that the masked unpack applies. Pair with `&nadirmask=25` for the
   mount. Moscow A/B: removes the operator ghost and keeps the floor (cap 60 alone leaves floor junk) - Plans/operator-masking.md.
+  PersonBoxFilter (dde81ac): person boxes under 3% of a view are skipped (`&personminarea`) - scenery false boxes (Bigsur sea rocks)
+  are 0.07-1.5%, the operator 8-30%; Bigsur360Stills (no people) then masks 0 of 108 views. Offline checks: tools/offline_masks/.
 
 ### Disk hygiene (TJ, 2026-10-05)
 

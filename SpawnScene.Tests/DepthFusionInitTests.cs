@@ -195,6 +195,63 @@ public class DepthFusionInitTests
     }
 
     /// <summary>
+    /// The agreement maps kept beside the depth targets (DepthFusionInit.KeepAgreementMaps, &amp;solidagree): 1 where another view
+    /// corroborates the map's depth and none sees through it. View 1 sees 40% FARTHER than the plane on its right third (as if
+    /// through the wall there). Expected, pixel by pixel at the 16x12 targets: view 0 is 1 where its plane point lands in view
+    /// 1's normal part, 0 where it lands in the far part (seen through) or outside view 1 (nobody corroborates); view 1's far
+    /// pixels are 0 (view 0 reads a NEARER surface there - occluded, not corroborated).
+    /// </summary>
+    [Test]
+    public async Task AgreementMapsMarkCorroboratedDepthAndDropWhatAnotherViewSeesThrough()
+    {
+        using var context = Context.Create(b => b.CPU().EnableAlgorithms());
+        using var a = context.CreateCPUAccelerator(0);
+        Func<int, int, bool> rightThird = (x, y) => x >= 2 * W / 3;
+        using var d0 = Depth(a, 2.5f);
+        var far = new float[W * H];
+        for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) far[y * W + x] = PlaneZ / 5f * (rightThird(x, y) ? 1.4f : 1f);
+        using var d1 = a.Allocate1D(far);
+        var cams = new CameraParams?[] { Cam(0f), Cam(0.5f) };
+        var depths = new DepthFusionInit.DepthMap?[] { new(d0, W, H), new(d1, W, H) };
+        DepthFusionInit.DepthTargets? kept = null;
+        DepthFusionInit.KeepAgreementMaps = true;
+        try
+        {
+            var r = await DepthFusionInit.FuseAsync(a, cams, depths, new[] { 0, 1 }, PlanePoints(), 4, 0.03f, 1f,
+                keepTargets: t => kept = t, targetLongSide: 16);
+            Assert.That(r, Is.Not.Null);
+            r!.Value.Packed.Dispose();
+        }
+        finally { DepthFusionInit.KeepAgreementMaps = false; }
+        Assert.That(kept?.Agree, Is.Not.Null, "agreement maps were not kept");
+        using (kept)
+        {
+            var agree = kept!.Agree!.GetAsArray1D();
+            var c0 = Cam(0f); var c1 = Cam(0.5f);
+            const int tw = 16, th = 12;
+            int ones0 = 0, wrong = 0;
+            for (int y = 0; y < th; y++)
+                for (int x = 0; x < tw; x++)
+                {
+                    int px = Math.Min((int)((x + 0.5f) * W / tw), W - 1), py = Math.Min((int)((y + 0.5f) * H / th), H - 1);
+                    // View 0: its plane point in view 1.
+                    var world = WorldSpaceGeometry.UnprojectPixel(c0, px + 0.5f, py + 0.5f, PlaneZ);
+                    bool in1 = WorldSpaceGeometry.Project(c1, world, out float u, out float v, out _) && u >= 0 && v >= 0 && u < W && v < H;
+                    float expect0 = in1 && !rightThird((int)u, (int)v) ? 1f : 0f;
+                    float got0 = agree[kept.Views[0].Offset + y * tw + x];
+                    if (got0 != expect0) wrong++;
+                    if (got0 == 1f) ones0++;
+                    // View 1's far pixels: never corroborated.
+                    if (rightThird(px, py) && agree[kept.Views[1].Offset + y * tw + x] != 0f) wrong++;
+                }
+            TestContext.WriteLine($"view 0: {ones0} of {tw * th} corroborated; {wrong} pixels differ from the expected map");
+            Assert.That(wrong, Is.EqualTo(0));
+            Assert.That(ones0, Is.GreaterThan(tw * th / 3), "most of view 0 is corroborated by view 1");
+            Assert.That(ones0, Is.LessThan(tw * th), "some of view 0 is seen through or unseen");
+        }
+    }
+
+    /// <summary>
     /// The depth maps kept for training's depth supervision: every scaled view, resampled to the long-side budget, and
     /// map x scale = the scene's depth (the plane at 5) everywhere. View 1 is in raw units of 0.5, so its scale is 2.
     /// </summary>

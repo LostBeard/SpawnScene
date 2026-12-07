@@ -1805,12 +1805,13 @@ struct FreeCfg {
     f : vec4<f32>,   // x = map scale (0 = no map), y = map width, z = map height, w = min radius (map px)
     g : vec4<f32>,   // x = 1 - margin, y = weight per pixel, z = 1: cover mode (the weight is written negative)
     h : vec4<f32>,   // x = 1 + solid margin, y = solid-surface weight per pixel, z/w = detail gate lo/hi (w <= z: no gate)
-    e : vec4<f32>,   // x = depth-edge guard radius (map px; 0 = off), y = max/min depth ratio above which the solid push is off
+    e : vec4<f32>,   // x = depth-edge guard radius (map px; 0 = off), y = max/min depth ratio above which the solid push is off, z = 1: agreement map
     n : vec4<u32>,   // x = viewport width, y = viewport height, z = map offset (floats)
 };
 @group(0) @binding(0) var<storage, read> depth_maps : array<f32>;
 @group(0) @binding(1) var<storage, read_write> free_px : array<f32>;   // 4 per pixel (SplatTrainerShaders backward //FREE:)
 @group(0) @binding(3) var<storage, read> target_rgb : array<f32>;     // the step's photo, 3 per pixel (the detail gate)
+@group(0) @binding(4) var<storage, read> agree_maps : array<f32>;     // DepthFusionInit agreement, the maps' layout (cfg.e.z)
 
 fn lum_at(x : i32, y : i32) -> f32 {
     let w = i32(cfg.n.x);
@@ -1871,6 +1872,15 @@ fn free_space_prep(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_
     // Depth-edge guard (2026-12-07, Kitchen held out 31.54 -> 29.68 at &solid=0.3: the added error sat in the gaps of thin
     // things in front of far ones - a rack before a bright window, chair slats - which the 384 px map cannot resolve, so the
     // push filled them). Near a depth edge in the map the ray may end on either side: no push there.
+    // Agreement (&solidagree): push only where another view corroborates the map and none sees through it.
+    if (sw > 0.0 && cfg.e.z > 0.5) {
+        let ax = i32(round((f32(p % cfg.n.x) + 0.5) * cfg.f.y / f32(cfg.n.x) - 0.5));
+        let ay = i32(round((f32(p / cfg.n.x) + 0.5) * cfg.f.z / f32(cfg.n.y) - 0.5));
+        let aw = i32(cfg.f.y);
+        let ah = i32(cfg.f.z);
+        let aq = cfg.n.z + u32(clamp(ay, 0, ah - 1) * aw + clamp(ax, 0, aw - 1));
+        if (agree_maps[aq] < 0.5) { sw = 0.0; }
+    }
     if (sw > 0.0 && cfg.e.x > 0.0) {
         let px = p % cfg.n.x;
         let py = p / cfg.n.x;

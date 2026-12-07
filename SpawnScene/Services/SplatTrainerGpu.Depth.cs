@@ -31,6 +31,7 @@ public sealed partial class SplatTrainerGpu
     MemoryBuffer1D<float, Stride1D.Dense>? _gradInvz;    // 1 per splat: dL/d(1/z), f32 bits
     GPUBuffer? _depthCfgBuf;
     MemoryBuffer1D<float, Stride1D.Dense>? _depthMaps;
+    MemoryBuffer1D<float, Stride1D.Dense>? _depthAgree;   // DepthFusionInit.DepthTargets.Agree, same layout (or null)
     long _depthMapOffset;
     int _depthMapW, _depthMapH;
     float _depthScale;
@@ -45,10 +46,12 @@ public sealed partial class SplatTrainerGpu
     /// <paramref name="scale"/> = scene units. The map covers the whole photo (its camera is the view's, scaled). Null
     /// clears it: the step after runs without the depth loss.
     /// </summary>
-    public void SetDepthTarget(MemoryBuffer1D<float, Stride1D.Dense>? maps, long offset = 0, int width = 0, int height = 0, float scale = 0f)
+    public void SetDepthTarget(MemoryBuffer1D<float, Stride1D.Dense>? maps, long offset = 0, int width = 0, int height = 0, float scale = 0f,
+        MemoryBuffer1D<float, Stride1D.Dense>? agree = null)
     {
         bool ok = maps != null && width > 0 && height > 0 && scale > 0f && float.IsFinite(scale);
         _depthMaps = ok ? maps : null;
+        _depthAgree = ok ? agree : null;
         _depthMapOffset = offset; _depthMapW = width; _depthMapH = height; _depthScale = scale;
     }
 

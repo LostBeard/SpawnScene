@@ -433,6 +433,31 @@ public partial class Studio
                 return false;
             }
 
+            // Agreement map (SolidSurfaceAgree, &solidagree): all 1 = the push unchanged; all 0 = none; no map at all = none (the
+            // host sends weight 0 rather than reading a stand-in buffer). Each case is the others' red check.
+            using var agreeOnes = accel.Allocate1D<float>(pixels);
+            using var agreeZeros = accel.Allocate1D<float>(pixels);
+            agreeOnes.CopyFromCPU(Enumerable.Repeat(1f, pixels).ToArray());
+            agreeZeros.MemSetToZero();
+            await accel.SynchronizeAsync();
+            trainer.SolidSurfaceAgree = true;
+            trainer.SetDepthTarget(mapBuf, 0, cam.Width, cam.Height, 1f, agreeOnes);
+            var gAgree1 = await GradsAsync(n0, lambda, 0.15f);
+            trainer.SetDepthTarget(mapBuf, 0, cam.Width, cam.Height, 1f, agreeZeros);
+            var gAgree0 = await GradsAsync(n0, lambda, 0.15f);
+            trainer.SetDepthTarget(mapBuf, 0, cam.Width, cam.Height, 1f);
+            var gAgreeNone = await GradsAsync(n0, lambda, 0.15f);
+            trainer.SolidSurfaceAgree = false;
+            bool agreeSame = picks.All(i => MathF.Abs(gAgree1[i] - g[i]) <= 0.02f * MathF.Abs(g[i]));
+            float agree0Max = picks.Max(i => MathF.Abs(gAgree0[i])), agreeNoneMax = picks.Max(i => MathF.Abs(gAgreeNone[i]));
+            Console.WriteLine($"[TrainerGate] solid surface agreement map: all-1 {string.Join(", ", picks.Select(i => $"{gAgree1[i]:G4}"))} " +
+                $"(without the option {string.Join(", ", picks.Select(i => $"{g[i]:G4}"))}); all-0 max |g| {agree0Max:G3}; no map max |g| {agreeNoneMax:G3}");
+            if (!agreeSame || !(agree0Max < 0.02f * gMin) || !(agreeNoneMax < 0.02f * gMin))
+            {
+                Console.WriteLine("[TrainerGate] FAIL: solid surface agreement map");
+                return false;
+            }
+
             // 2. An opaque sheet behind the threshold: it gets nothing, the wall's push is unchanged; then the band takes it in.
             int n1 = await LoadAsync(withBehind);
             var gb = await GradsAsync(n1, lambda, 0.15f);
@@ -471,6 +496,7 @@ public partial class Studio
             trainer.SolidSurfaceWeight = 0f;
             trainer.SolidSurfaceDetail = (0f, 0f);
             trainer.SolidSurfaceEdge = (0, 1f);
+            trainer.SolidSurfaceAgree = false;
             trainer.SetDepthTarget(null);
         }
     }

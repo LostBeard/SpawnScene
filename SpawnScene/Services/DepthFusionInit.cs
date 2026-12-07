@@ -60,8 +60,66 @@ public static class DepthFusionInit
     {
         public required MemoryBuffer1D<float, Stride1D.Dense> Maps { get; init; }
         public required Dictionary<int, (long Offset, int Width, int Height, float Scale)> Views { get; init; }
-        public long Bytes => Maps.Length * 4L;
-        public void Dispose() => Maps.Dispose();
+        /// <summary>
+        /// Same layout as <see cref="Maps"/>: 1 where the map's depth is CORROBORATED (another view agrees within the fusion
+        /// tolerance) and no view sees through it to a surface behind, else 0. Only with <see cref="KeepAgreementMaps"/>.
+        /// </summary>
+        public MemoryBuffer1D<float, Stride1D.Dense>? Agree { get; init; }
+        public long Bytes => Maps.Length * 4L + (Agree?.Length ?? 0) * 4L;
+        public void Dispose() { Maps.Dispose(); Agree?.Dispose(); }
+    }
+
+    /// <summary>
+    /// Also keep <see cref="DepthTargets.Agree"/> (&amp;solidagree=1): the fusion's multi-view test run on every kept map pixel.
+    /// The solid-surface term CREATES opacity at a single view's DAv3 depth; where the views disagree (a bright window behind
+    /// a rack, Kitchen 2026-12-07) it made opaque surfaces in view-specific places that a held-out photo saw as smears.
+    /// </summary>
+    public static bool KeepAgreementMaps { get; set; }
+
+    static Action<Index1D, ArrayView1D<float, Stride1D.Dense>, ArrayView1D<int, Stride1D.Dense>, ArrayView1D<float, Stride1D.Dense>,
+        ArrayView1D<float, Stride1D.Dense>, AgreeParams>? _agree;
+
+    public struct AgreeParams
+    {
+        public int View, Views, DstOffset, DstW, DstH;
+        public float RelTol;
+    }
+
+    /// <summary>One kept map pixel of view p.View: unproject at its depth, then the fusion's test against every other view.</summary>
+    static void AgreeKernel(Index1D i, ArrayView1D<float, Stride1D.Dense> depth, ArrayView1D<int, Stride1D.Dense> offsets,
+        ArrayView1D<float, Stride1D.Dense> cams, ArrayView1D<float, Stride1D.Dense> agreeOut, AgreeParams p)
+    {
+        int c = p.View * CamFloats;
+        int w = (int)cams[c + 16], h = (int)cams[c + 17];
+        int x = i % p.DstW, y = i / p.DstW;
+        int px = XMath.Min((int)((x + 0.5f) * w / p.DstW), w - 1), py = XMath.Min((int)((y + 0.5f) * h / p.DstH), h - 1);
+        float d = depth[offsets[p.View] + py * w + px] * cams[c + 18];
+        agreeOut[p.DstOffset + i] = 0f;
+        if (!(d > 1e-6f) || d > 1e20f || cams[c + 18] <= 0f) return;
+        float fx = cams[c + 12], fy = cams[c + 13];
+        float xc = (px + 0.5f - cams[c + 14]) * d / fx, yc = (py + 0.5f - cams[c + 15]) * d / fy;
+        float wx = cams[c] + cams[c + 3] * xc + cams[c + 6] * yc + cams[c + 9] * d;
+        float wy = cams[c + 1] + cams[c + 4] * xc + cams[c + 7] * yc + cams[c + 10] * d;
+        float wz = cams[c + 2] + cams[c + 5] * xc + cams[c + 8] * yc + cams[c + 11] * d;
+        int agree = 0, contra = 0;
+        for (int j = 0; j < p.Views; j++)
+        {
+            if (j == p.View) continue;
+            int o = j * CamFloats;
+            float s = cams[o + 18];
+            if (s <= 0f) continue;
+            float rx = wx - cams[o], ry = wy - cams[o + 1], rz = wz - cams[o + 2];
+            float zc = cams[o + 9] * rx + cams[o + 10] * ry + cams[o + 11] * rz;
+            if (zc <= 1e-4f) continue;
+            float u = cams[o + 12] * (cams[o + 3] * rx + cams[o + 4] * ry + cams[o + 5] * rz) / zc + cams[o + 14];
+            float v = cams[o + 13] * (cams[o + 6] * rx + cams[o + 7] * ry + cams[o + 8] * rz) / zc + cams[o + 15];
+            int wj = (int)cams[o + 16], hj = (int)cams[o + 17];
+            if (u < 0f || v < 0f || u >= wj || v >= hj) continue;
+            float dj = depth[offsets[j] + (int)v * wj + (int)u] * s;
+            if (XMath.Abs(dj - zc) < p.RelTol * zc) agree++;
+            else if (zc < dj * (1f - p.RelTol)) contra++;   // view j sees THROUGH this point to a surface behind it
+        }
+        agreeOut[p.DstOffset + i] = agree >= 1 && contra == 0 ? 1f : 0f;
     }
 
     static Action<Index1D, ArrayView1D<float, Stride1D.Dense>, ArrayView1D<float, Stride1D.Dense>, ResampleParams>? _resample;
@@ -100,7 +158,7 @@ public static class DepthFusionInit
     {
         // Per accelerator: a kernel cached from another (disposed) accelerator runs against freed state - MEASURED, the
         // second of two unit tests on fresh CPU accelerators failed only when run after the first.
-        if (!ReferenceEquals(_loadedFor, a)) { _fuse = null; _gather = null; _resample = null; _loadedFor = a; }
+        if (!ReferenceEquals(_loadedFor, a)) { _fuse = null; _gather = null; _resample = null; _agree = null; _loadedFor = a; }
         _fuse ??= a.LoadAutoGroupedStreamKernel<Index1D, ArrayView1D<float, Stride1D.Dense>, ArrayView1D<int, Stride1D.Dense>,
             ArrayView1D<int, Stride1D.Dense>, ArrayView1D<float, Stride1D.Dense>, ArrayView1D<float, Stride1D.Dense>,
             ArrayView1D<int, Stride1D.Dense>, Params>(FuseKernel);
@@ -255,8 +313,20 @@ public static class DepthFusionInit
                 });
                 map[used[k]] = (off, tw, th, scales[k]);
             }
+            MemoryBuffer1D<float, Stride1D.Dense>? agreeMaps = null;
+            if (KeepAgreementMaps)
+            {
+                _agree ??= a.LoadAutoGroupedStreamKernel<Index1D, ArrayView1D<float, Stride1D.Dense>, ArrayView1D<int, Stride1D.Dense>,
+                    ArrayView1D<float, Stride1D.Dense>, ArrayView1D<float, Stride1D.Dense>, AgreeParams>(AgreeKernel);
+                agreeMaps = a.Allocate1D<float>(Math.Max(1, tTotal));
+                foreach (var (k, tw, th, off) in plan)
+                    _agree(tw * th, allDepth.View, offBuf.View, camBuf.View, agreeMaps.View, new AgreeParams
+                    {
+                        View = k, Views = used.Count, DstOffset = (int)off, DstW = tw, DstH = th, RelTol = relTol,
+                    });
+            }
             await a.SynchronizeAsync();
-            keepTargets(new DepthTargets { Maps = maps, Views = map });
+            keepTargets(new DepthTargets { Maps = maps, Views = map, Agree = agreeMaps });
         }
         return (outPacked, emitted, new Report(used.Count, scaled, candidates, emitted,
             (snapEdges ? $"(edges snapped in {snappedViews} views) " : "") + scaleText));

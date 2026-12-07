@@ -243,6 +243,11 @@ public partial class Studio : IAsyncDisposable
             SolidSurfaceOption = Math.Clamp(solidV, 0f, 100f);
             if (SolidSurfaceOption > 0f) { SplatTrainerGpu.FreeSpace = true; MultiViewGenerationService.KeepDepthTargets = true; }
         }
+        if (query.TryGetValue("solidagree", out var solidAQ) && solidAQ is "1" or "true")
+        {
+            SolidSurfaceAgreeOption = true;
+            DepthFusionInit.KeepAgreementMaps = true;
+        }
         if (query.TryGetValue("solidedge", out var solidXQ))
         {
             var ep = solidXQ.Split(',');

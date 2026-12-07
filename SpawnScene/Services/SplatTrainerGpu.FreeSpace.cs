@@ -49,6 +49,12 @@ public sealed partial class SplatTrainerGpu
     /// </summary>
     public (int Radius, float Ratio) SolidSurfaceEdge { get; set; }
 
+    /// <summary>
+    /// Push only where the photo's depth is corroborated by another view and seen through by none
+    /// (DepthFusionInit.DepthTargets.Agree, passed to <see cref="SetDepthTarget"/>). Without an agreement map: no push.
+    /// </summary>
+    public bool SolidSurfaceAgree { get; set; }
+
     /// <summary>The ray must be opaque by (1 + margin) x the photo's depth.</summary>
     public float SolidSurfaceMargin { get; set; } = 0.15f;
 
@@ -100,8 +106,9 @@ public sealed partial class SplatTrainerGpu
         {
             mapped ? _depthScale : 0f, mapped ? _depthMapW : 1f, mapped ? _depthMapH : 1f, Math.Max(0, FreeSpaceRadius),
             1f - Math.Clamp(FreeSpaceMargin, 0f, 0.9f), FreeSpaceWeight / Math.Max(1, pixels), FreeSpaceCover ? 1f : 0f, 0f,
-            1f + Math.Clamp(SolidSurfaceMargin, 0f, 4f), SolidSurfaceWeight / Math.Max(1, pixels), SolidSurfaceDetail.Lo, SolidSurfaceDetail.Hi,
-            Math.Clamp(SolidSurfaceEdge.Radius, 0, 16), Math.Max(1f, SolidSurfaceEdge.Ratio), 0f, 0f,
+            1f + Math.Clamp(SolidSurfaceMargin, 0f, 4f), (SolidSurfaceAgree && _depthAgree == null ? 0f : SolidSurfaceWeight) / Math.Max(1, pixels),
+            SolidSurfaceDetail.Lo, SolidSurfaceDetail.Hi,
+            Math.Clamp(SolidSurfaceEdge.Radius, 0, 16), Math.Max(1f, SolidSurfaceEdge.Ratio), SolidSurfaceAgree && _depthAgree != null ? 1f : 0f, 0f,
         };
         var nu = new uint[] { (uint)_width, (uint)_height, mapped ? (uint)_depthMapOffset : 0u, 0u };
         var bytes = new byte[80];
@@ -111,7 +118,7 @@ public sealed partial class SplatTrainerGpu
         DispatchLinear(_freeSpacePrep, pixels, groupSize: 256, entries: new[]
         {
             Buf(0, (mapped ? _depthMaps! : _freeNoMap).GetGPUBuffer()!), Buf(1, _freePx.GetGPUBuffer()!), Buf(2, _freeCfgBuf),
-            Buf(3, _target!.GetGPUBuffer()!),
+            Buf(3, _target!.GetGPUBuffer()!), Buf(4, (mapped && _depthAgree != null ? _depthAgree : _freeNoMap).GetGPUBuffer()!),
         });
     }
 

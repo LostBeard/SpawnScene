@@ -1804,11 +1804,34 @@ fn inv_depth_l1(@builtin(workgroup_id) wid : vec3<u32>, @builtin(local_invocatio
 struct FreeCfg {
     f : vec4<f32>,   // x = map scale (0 = no map), y = map width, z = map height, w = min radius (map px)
     g : vec4<f32>,   // x = 1 - margin, y = weight per pixel, z = 1: cover mode (the weight is written negative)
-    h : vec4<f32>,   // x = 1 + solid margin, y = solid-surface weight per pixel
+    h : vec4<f32>,   // x = 1 + solid margin, y = solid-surface weight per pixel, z/w = detail gate lo/hi (w <= z: no gate)
     n : vec4<u32>,   // x = viewport width, y = viewport height, z = map offset (floats)
 };
 @group(0) @binding(0) var<storage, read> depth_maps : array<f32>;
 @group(0) @binding(1) var<storage, read_write> free_px : array<f32>;   // 4 per pixel (SplatTrainerShaders backward //FREE:)
+@group(0) @binding(3) var<storage, read> target_rgb : array<f32>;     // the step's photo, 3 per pixel (the detail gate)
+
+fn lum_at(x : i32, y : i32) -> f32 {
+    let w = i32(cfg.n.x);
+    let h = i32(cfg.n.y);
+    let q = u32(clamp(y, 0, h - 1) * w + clamp(x, 0, w - 1)) * 3u;
+    return 0.299 * target_rgb[q] + 0.587 * target_rgb[q + 1u] + 0.114 * target_rgb[q + 2u];
+}
+
+// Local detail of the photo at a pixel: |Laplacian| of luminance averaged over 3x3. Shifting a surface by a pixel changes
+// the image only where there is detail, so the solid-surface push costs the photos little where this is small (an
+// out-of-focus room, a plain wall) and is gated off where it is large (Lego, foliage: Kitchen / Bicycle 2026-12-07).
+fn detail_at(x : i32, y : i32) -> f32 {
+    var e = 0.0;
+    for (var dy = -1; dy <= 1; dy = dy + 1) {
+        for (var dx = -1; dx <= 1; dx = dx + 1) {
+            let cx = x + dx;
+            let cy = y + dy;
+            e = e + abs(4.0 * lum_at(cx, cy) - lum_at(cx - 1, cy) - lum_at(cx + 1, cy) - lum_at(cx, cy - 1) - lum_at(cx, cy + 1));
+        }
+    }
+    return e / 9.0;
+}
 @group(0) @binding(2) var<uniform> cfg : FreeCfg;
 
 fn map_at(x : i32, y : i32) -> f32 {
@@ -1843,7 +1866,11 @@ fn free_space_prep(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_
     free_px[p * 4u] = thr;
     free_px[p * 4u + 1u] = select(0.0, select(cfg.g.y, -cfg.g.y, cfg.g.z > 0.5), thr > 0.0);
     free_px[p * 4u + 2u] = far;
-    free_px[p * 4u + 3u] = select(0.0, cfg.h.y, far > 0.0);
+    var sw = select(0.0, cfg.h.y, far > 0.0);
+    if (sw > 0.0 && cfg.h.w > cfg.h.z) {
+        sw = sw * (1.0 - smoothstep(cfg.h.z, cfg.h.w, detail_at(i32(p % cfg.n.x), i32(p / cfg.n.x))));
+    }
+    free_px[p * 4u + 3u] = sw;
 }
 ";
 

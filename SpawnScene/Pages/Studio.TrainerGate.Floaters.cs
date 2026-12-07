@@ -374,6 +374,38 @@ public partial class Studio
             float offMax = picks.Max(i => MathF.Abs(off[i])), gMin = picks.Min(i => MathF.Abs(g[i]));
             if (!(offMax < 0.02f * gMin)) { Console.WriteLine($"[TrainerGate] FAIL: solid surface red check - weight 0 still pushes ({offMax:G3})"); return false; }
 
+            // Detail gate (SolidSurfaceDetail): the target here is the scene's own flat render (detail ~0), so the gated push
+            // must equal the ungated one; a 1-px checkerboard target (detail ~ 4 x 0.5 = 2, far past hi) must switch it off.
+            // Each case is the other's red check. The checkerboard also changes the colour terms, so the comparison reads
+            // the solid term alone: (weight 1) - (weight 0) at the same target.
+            trainer.SolidSurfaceDetail = (0.02f, 0.05f);
+            var gGated = await GradsAsync(n0, lambda, 0.15f);
+            bool flatSame = picks.All(i => MathF.Abs(gGated[i] - g[i]) <= 0.02f * MathF.Abs(g[i]));
+            var checker = new float[pixels * 3];
+            for (int y = 0; y < cam.Height; y++)
+                for (int x = 0; x < cam.Width; x++)
+                {
+                    float v = ((x + y) & 1) == 0 ? 0.25f : 0.75f;
+                    int q = (y * cam.Width + x) * 3;
+                    checker[q] = checker[q + 1] = checker[q + 2] = v;
+                }
+            trainer.SetTarget(checker);
+            var gChecker = await GradsAsync(n0, lambda, 0.15f);
+            var gChecker0 = await GradsAsync(n0, 0f, 0.15f);
+            float checkerMax = picks.Max(i => MathF.Abs(gChecker[i] - gChecker0[i]));
+            trainer.SolidSurfaceDetail = (0f, 0f);
+            var gUngated = await GradsAsync(n0, lambda, 0.15f);
+            var gUngated0 = await GradsAsync(n0, 0f, 0.15f);
+            float ungatedMin = picks.Min(i => MathF.Abs(gUngated[i] - gUngated0[i]));
+            Console.WriteLine($"[TrainerGate] solid surface detail gate: flat target {string.Join(", ", picks.Select(i => $"{gGated[i]:G4}"))} " +
+                $"(ungated {string.Join(", ", picks.Select(i => $"{g[i]:G4}"))}); checkerboard target, solid term max |g| {checkerMax:G3} gated vs min {ungatedMin:G3} ungated");
+            if (!flatSame || !(ungatedMin > 0.5f * gMin) || !(checkerMax < 0.02f * ungatedMin))
+            {
+                Console.WriteLine("[TrainerGate] FAIL: solid surface detail gate");
+                return false;
+            }
+            n0 = await LoadAsync(Sheets(false));   // the target back to the scene's own render for the threshold case
+
             // 2. An opaque sheet behind the threshold: it gets nothing, the wall's push is unchanged; then the band takes it in.
             int n1 = await LoadAsync(withBehind);
             var gb = await GradsAsync(n1, lambda, 0.15f);
@@ -410,6 +442,7 @@ public partial class Studio
         finally
         {
             trainer.SolidSurfaceWeight = 0f;
+            trainer.SolidSurfaceDetail = (0f, 0f);
             trainer.SetDepthTarget(null);
         }
     }

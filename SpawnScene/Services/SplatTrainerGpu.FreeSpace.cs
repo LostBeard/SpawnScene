@@ -35,6 +35,13 @@ public sealed partial class SplatTrainerGpu
     /// </summary>
     public float SolidSurfaceWeight { get; set; }
 
+    /// <summary>
+    /// Detail gate (lo, hi): the solid-surface weight at a pixel x (1 - smoothstep(lo, hi, detail)), detail = |Laplacian| of
+    /// the photo's luminance averaged over 3x3 (0..1 colour units). hi &lt;= lo = no gate. Measured on the photos at 1024 px:
+    /// pine cone 80% of pixels under 0.02, Bathroom 75%, Kitchen 43%, Bicycle 10%.
+    /// </summary>
+    public (float Lo, float Hi) SolidSurfaceDetail { get; set; }
+
     /// <summary>The ray must be opaque by (1 + margin) x the photo's depth.</summary>
     public float SolidSurfaceMargin { get; set; } = 0.15f;
 
@@ -86,7 +93,7 @@ public sealed partial class SplatTrainerGpu
         {
             mapped ? _depthScale : 0f, mapped ? _depthMapW : 1f, mapped ? _depthMapH : 1f, Math.Max(0, FreeSpaceRadius),
             1f - Math.Clamp(FreeSpaceMargin, 0f, 0.9f), FreeSpaceWeight / Math.Max(1, pixels), FreeSpaceCover ? 1f : 0f, 0f,
-            1f + Math.Clamp(SolidSurfaceMargin, 0f, 4f), SolidSurfaceWeight / Math.Max(1, pixels), 0f, 0f,
+            1f + Math.Clamp(SolidSurfaceMargin, 0f, 4f), SolidSurfaceWeight / Math.Max(1, pixels), SolidSurfaceDetail.Lo, SolidSurfaceDetail.Hi,
         };
         var nu = new uint[] { (uint)_width, (uint)_height, mapped ? (uint)_depthMapOffset : 0u, 0u };
         var bytes = new byte[64];
@@ -96,6 +103,7 @@ public sealed partial class SplatTrainerGpu
         DispatchLinear(_freeSpacePrep, pixels, groupSize: 256, entries: new[]
         {
             Buf(0, (mapped ? _depthMaps! : _freeNoMap).GetGPUBuffer()!), Buf(1, _freePx.GetGPUBuffer()!), Buf(2, _freeCfgBuf),
+            Buf(3, _target!.GetGPUBuffer()!),
         });
     }
 

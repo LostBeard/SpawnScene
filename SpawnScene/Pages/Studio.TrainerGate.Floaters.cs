@@ -239,6 +239,181 @@ public partial class Studio
         return true;
     }
 
+    /// <summary>
+    /// SOLID SURFACE (SplatTrainerGpu.SolidSurfaceWeight) on a known answer: a wall of half-transparent tiles at depth 6 and a
+    /// depth map that holds that wall (in the shader's camera basis, as the photo-depth case builds it). Colour target = the
+    /// scene's own render over black, steps over black, no D-SSIM: the colour terms sit at their minimum. With nothing
+    /// behind the wall T_s is the final transmittance, so the opacity gradient of wall tiles must match central finite
+    /// differences of lambda x mean T_final and be NEGATIVE (opacity goes up). An opaque sheet at depth 12 (behind the
+    /// 1.15 x 6 threshold) must get no gradient and leave the wall's unchanged. Red checks: weight 0 = no gradient; a margin
+    /// of 1.5 (threshold 15) takes the opaque sheet into the band, T_s ~ 0 and the push must vanish. It trains: opacity only,
+    /// the wall's mean opacity rises.
+    /// </summary>
+    async Task<bool> SolidSurfaceGateAsync(CameraParams cam)
+    {
+        var accel = _gpuService.WebGPUAccelerator;
+        var right = cam.Right; var up = Vector3.Normalize(cam.Up); var fwd = Vector3.Normalize(cam.Forward);
+        float halfW(float d) => d * 0.5f * cam.Width / cam.FocalX;
+        int F = SplatFormat.Floats, op = SplatFormat.OffOpacity, pixels = cam.Width * cam.Height;
+        const float wallDepth = 6f;
+        float[] Sheets(bool behind)
+        {
+            var rows = new List<float>();
+            void Sheet(float depth, float opacity)
+            {
+                float ww = halfW(depth), wh = ww * cam.Height / cam.Width;
+                const int gx = 16, gy = 12;
+                for (int j = 0; j < gy; j++)
+                    for (int i = 0; i < gx; i++)
+                    {
+                        float x = -ww * 1.2f + 2.4f * ww * (i + 0.5f) / gx, y = -wh * 1.2f + 2.4f * wh * (j + 0.5f) / gy;
+                        var p = cam.Position + fwd * depth + right * x + up * y;
+                        var sc = new Vector3(2.4f * ww / gx, 2.4f * wh / gy, 0.01f);
+                        var a = Vector3.Abs(fwd);
+                        if (a.X >= a.Y && a.X >= a.Z) sc = new Vector3(sc.Z, sc.Y, sc.X);
+                        else if (a.Y >= a.X && a.Y >= a.Z) sc = new Vector3(sc.X, sc.Z, sc.Y);
+                        rows.AddRange(new[] { p.X, p.Y, p.Z, 0.5f, 0.5f, 0.5f, sc.X, sc.Y, sc.Z, opacity, 0f, 0f, 0f, 1f });
+                    }
+            }
+            Sheet(wallDepth, 0.12f);
+            if (behind) Sheet(12f, 0.99f);
+            return rows.ToArray();
+        }
+        const int wallCount = 16 * 12;
+        // The wall plane's camera depth at every pixel, in the shader's basis (see the photo-depth case above).
+        WorldSpaceGeometry.ViewMatrixToCameraBasis(cam.ViewMatrix, out var sRight, out var sUp, out var sFwd, out var sPos);
+        var wallNormal = Vector3.Normalize(Vector3.Cross(right, up));
+        var wallPoint = cam.Position + fwd * wallDepth;
+        var map = new float[pixels];
+        for (int y = 0; y < cam.Height; y++)
+            for (int x = 0; x < cam.Width; x++)
+            {
+                var dir = sRight * ((x + 0.5f - cam.CenterX) / cam.FocalX) + sUp * ((cam.CenterY - (y + 0.5f)) / cam.FocalY) + sFwd;
+                map[y * cam.Width + x] = Vector3.Dot(wallPoint - sPos, wallNormal) / Vector3.Dot(dir, wallNormal);
+            }
+        using var mapBuf = accel.Allocate1D<float>(map.Length);
+        mapBuf.CopyFromCPU(map);
+
+        bool was = SplatTrainerGpu.FreeSpace;
+        SplatTrainerGpu.FreeSpace = true;
+        using var trainer = new SplatTrainerGpu(_gpuService);
+        try { trainer.Initialize(); }
+        finally { SplatTrainerGpu.FreeSpace = was; }
+        var withBehind = Sheets(true);
+        int nMax = withBehind.Length / F;
+        await trainer.ResizeAsync(cam.Width, cam.Height, nMax, keysPerSplat: 64);
+        using var buf = accel.Allocate1D<float>(withBehind.Length);
+        trainer.FixedBackground = Vector3.Zero;
+        trainer.DssimWeight = 0f;
+        trainer.FreeSpaceWeight = 0f;
+        trainer.FreeSpaceRadius = 1;
+        trainer.SetDepthTarget(mapBuf, 0, cam.Width, cam.Height, 1f);
+        var frozen = new SplatTrainerGpu.GeometryStep(0f, 0f, 0f, 1e-9f, 1e9f);
+        const float lambda = 1f;
+        try
+        {
+            async Task<int> LoadAsync(float[] rows)
+            {
+                int n = rows.Length / F;
+                buf.View.SubView(0, rows.Length).CopyFromCPU(rows);
+                await accel.SynchronizeAsync();
+                trainer.SeedLogits(buf, n);
+                trainer.SolidSurfaceWeight = 0f;
+                await trainer.TrainStepAsync(buf, n, cam, 0.5f, 20f, 0f, 0f, frozen, readLoss: true);
+                trainer.SetTarget(await trainer.RenderForwardAsync(buf, n, cam, 0.5f, 20f, readback: true));
+                return n;
+            }
+            async Task<float[]> GradsAsync(int n, float weight, float margin)
+            {
+                trainer.SolidSurfaceWeight = weight;
+                trainer.SolidSurfaceMargin = margin;
+                await trainer.TrainStepAsync(buf, n, cam, 0.5f, 20f, 0f, 0f, frozen, readLoss: true);
+                trainer.SolidSurfaceWeight = 0f;
+                var gr = await trainer.ReadGradientsAsync(n);
+                var o = new float[n];
+                for (int i = 0; i < n; i++) o[i] = gr[i * SplatTrainerGpu.GradsPerSplat + 3];
+                return o;
+            }
+            async Task<double> LossAsync(int n)
+            {
+                await trainer.RenderForwardAsync(buf, n, cam, 0.5f, 20f, readback: false);
+                var t = await trainer.ReadFinalTransmittanceAsync();
+                double sum = 0;
+                foreach (var v in t) sum += v;
+                return lambda * sum / pixels;
+            }
+
+            // 1. Nothing behind: analytic vs finite differences on three wall tiles in the frame.
+            int n0 = await LoadAsync(Sheets(false));
+            var g = await GradsAsync(n0, lambda, 0.15f);
+            var rows0 = await buf.CopyToHostAsync<float>(0, (long)n0 * F);
+            var picks = new[] { 5 * 16 + 7, 6 * 16 + 8, 4 * 16 + 5 };
+            var fd = new double[picks.Length];
+            for (int k = 0; k < picks.Length; k++)
+            {
+                int i = picks[k];
+                float o0 = rows0[i * F + op], eps = 0.004f;
+                buf.View.SubView(i * F + op, 1).CopyFromCPU(new[] { o0 + eps });
+                double lp = await LossAsync(n0);
+                buf.View.SubView(i * F + op, 1).CopyFromCPU(new[] { o0 - eps });
+                double lm = await LossAsync(n0);
+                buf.View.SubView(i * F + op, 1).CopyFromCPU(new[] { o0 });
+                fd[k] = (lp - lm) / (2 * eps);
+            }
+            await accel.SynchronizeAsync();
+            bool fdOk = true;
+            for (int k = 0; k < picks.Length; k++)
+            {
+                float a = g[picks[k]];
+                fdOk &= a < 0f && Math.Abs(a - fd[k]) <= 0.25 * Math.Max(Math.Abs(a), Math.Abs(fd[k]));
+            }
+            Console.WriteLine($"[TrainerGate] solid surface dL/d(opacity), analytic vs finite difference of mean T_final: " +
+                string.Join(", ", picks.Select((i, k) => $"tile {i} {g[i]:G4}/{fd[k]:G4}")));
+            if (!fdOk) { Console.WriteLine("[TrainerGate] FAIL: solid surface gradient"); return false; }
+            var off = await GradsAsync(n0, 0f, 0.15f);
+            float offMax = picks.Max(i => MathF.Abs(off[i])), gMin = picks.Min(i => MathF.Abs(g[i]));
+            if (!(offMax < 0.02f * gMin)) { Console.WriteLine($"[TrainerGate] FAIL: solid surface red check - weight 0 still pushes ({offMax:G3})"); return false; }
+
+            // 2. An opaque sheet behind the threshold: it gets nothing, the wall's push is unchanged; then the band takes it in.
+            int n1 = await LoadAsync(withBehind);
+            var gb = await GradsAsync(n1, lambda, 0.15f);
+            float behindMax = 0f;
+            for (int i = wallCount; i < n1; i++) behindMax = MathF.Max(behindMax, MathF.Abs(gb[i]));
+            bool same = picks.All(i => MathF.Abs(gb[i] - g[i]) <= 0.05f * MathF.Abs(g[i]));
+            var wide = await GradsAsync(n1, lambda, 1.5f);
+            float wideMax = picks.Max(i => MathF.Abs(wide[i]));
+            Console.WriteLine($"[TrainerGate] solid surface with an opaque sheet behind: wall {string.Join(", ", picks.Select(i => $"{gb[i]:G4}"))} " +
+                $"(alone {string.Join(", ", picks.Select(i => $"{g[i]:G4}"))}), sheet max |g| {behindMax:G3}; margin 1.5 takes it in: wall max |g| {wideMax:G3}");
+            if (!same || !(behindMax < 0.02f * gMin) || !(wideMax < 0.1f * gMin))
+            {
+                Console.WriteLine("[TrainerGate] FAIL: solid surface threshold");
+                return false;
+            }
+
+            // 3. It trains: opacity alone, 100 steps, nothing behind - the wall turns more opaque.
+            n0 = await LoadAsync(Sheets(false));
+            double meanBefore = 0, meanAfter = 0;
+            var before = await buf.CopyToHostAsync<float>(0, (long)n0 * F);
+            trainer.SolidSurfaceWeight = lambda;
+            trainer.SolidSurfaceMargin = 0.15f;
+            for (int k = 0; k < 100; k++)
+                await trainer.TrainStepAsync(buf, n0, cam, 0.5f, 20f, 0f, 0.1f, frozen, readLoss: k == 99);
+            trainer.SolidSurfaceWeight = 0f;
+            var after = await buf.CopyToHostAsync<float>(0, (long)n0 * F);
+            for (int i = 0; i < n0; i++) { meanBefore += before[i * F + op]; meanAfter += after[i * F + op]; }
+            meanBefore /= n0; meanAfter /= n0;
+            Console.WriteLine($"[TrainerGate] solid surface training, opacity only, 100 steps: wall mean opacity {meanBefore:F3} -> {meanAfter:F3}");
+            if (!(meanAfter > meanBefore + 0.1)) { Console.WriteLine("[TrainerGate] FAIL: solid surface did not make the wall opaque"); return false; }
+            Console.WriteLine("[TrainerGate] solid surface PASS");
+            return true;
+        }
+        finally
+        {
+            trainer.SolidSurfaceWeight = 0f;
+            trainer.SetDepthTarget(null);
+        }
+    }
+
     async Task<bool> FloaterCensusGateAsync(CameraParams cam)
     {
         var accel = _gpuService.WebGPUAccelerator;

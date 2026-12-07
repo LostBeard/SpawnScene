@@ -192,6 +192,13 @@ public partial class Studio
     public static float FreeSpaceOption { get; set; } = FreeSpaceDefaultWeight;
     /// <summary>The measured weight (0.1-1 within 0.25 dB on the pine cone; 0.3 best): Floater cleanup On.</summary>
     public const float FreeSpaceDefaultWeight = 0.3f;
+    /// <summary>
+    /// <c>&amp;solid=X</c>: the solid-surface term (SplatTrainerGpu.SolidSurfaceWeight) at weight X - the light left past each
+    /// photo's surface is loss (TJ 2026-12-07: a see-through pine cone, a room of fog). 0 = off. Judged by [Thickness].
+    /// </summary>
+    public static float SolidSurfaceOption { get; set; }
+    /// <summary><c>&amp;solidmargin=M</c>: the ray must be opaque by (1 + M) x the photo's depth.</summary>
+    public static float SolidSurfaceMargin { get; set; } = 0.15f;
     /// <summary><c>&amp;freespacemargin=M</c>: in front = closer than (1 - M) x the photo's depth.</summary>
     public static float FreeSpaceMargin { get; set; } = 0.15f;
     /// <summary><c>&amp;freespacecover=1</c>: SplatTrainerGpu.FreeSpaceCover (push scaled by the opacity behind).</summary>
@@ -794,7 +801,12 @@ public partial class Studio
             Console.WriteLine(
                 $"[Train] supervising on {supervised.Count} views, " +
                 $"{views.Count - supervised.Count} held out");
-            var depthTargets = DepthLossOption > 0f || FreeSpaceOption > 0f ? _multiViewService.LastDepthTargets : null;
+            var depthTargets = DepthLossOption > 0f || FreeSpaceOption > 0f || SolidSurfaceOption > 0f ? _multiViewService.LastDepthTargets : null;
+            _trainer.SolidSurfaceMargin = SolidSurfaceMargin;
+            if (SolidSurfaceOption > 0f)
+                Console.WriteLine(depthTargets == null ? "[Train] solid surface: the generate kept no depth maps - off"
+                    : !SplatTrainerGpu.FreeSpace ? "[Train] solid surface: the trainer could not build it - off"
+                    : $"[Train] solid surface: weight {SolidSurfaceOption:G3}, opaque by {1f + SolidSurfaceMargin:P0} of the photo's depth, radius {FreeSpaceRadius}");
             _trainer.FreeSpaceMargin = FreeSpaceMargin;
             _trainer.FreeSpaceRadius = FreeSpaceRadius;
             _trainer.FreeSpaceCover = FreeSpaceCover;
@@ -985,6 +997,7 @@ public partial class Studio
                         _trainer.DepthLossWeight = DepthLossOption > 0f
                             ? TrainingSchedule.ExponentialLr(DepthLossOption, DepthLossOption * 0.01f, it, iterations) : 0f;
                         _trainer.FreeSpaceWeight = FreeSpaceOption;
+                        _trainer.SolidSurfaceWeight = SolidSurfaceOption;
                     }
                     else _trainer.SetDepthTarget(null);
                 }
@@ -1261,6 +1274,7 @@ public partial class Studio
             _trainer.SetDepthTarget(null);
             _trainer.DepthLossWeight = 0f;
             _trainer.FreeSpaceWeight = 0f;
+            _trainer.SolidSurfaceWeight = 0f;
             onProgress?.Invoke(new TrainProgress(itersDone, iterations, n, total));
             // Fewer iterations than one cycle (one pass over the supervised views: TruckFull 200 iters < 219 views) never
             // closes a cycle, and this printed "NaN -> NaN" as if training had diverged. Report the partial cycle instead.

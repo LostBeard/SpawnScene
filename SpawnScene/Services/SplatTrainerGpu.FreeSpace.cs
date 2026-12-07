@@ -27,6 +27,17 @@ public sealed partial class SplatTrainerGpu
     /// <summary>The term's weight (lambda; the loss is lambda x the mean over pixels of 1 - T_f). 0 = no term this step.</summary>
     public float FreeSpaceWeight { get; set; }
 
+    /// <summary>
+    /// Solid surface (TJ 2026-12-07: a see-through pine cone, walls that are not walls; SplatTrainerShaders backward): the
+    /// loss is lambda x the mean over mapped pixels of T_s, the light left after the last splat nearer than (1 +
+    /// <see cref="SolidSurfaceMargin"/>) x the photo's depth (the farthest map depth within <see cref="FreeSpaceRadius"/>).
+    /// Needs the <see cref="FreeSpace"/> build. 0 = off.
+    /// </summary>
+    public float SolidSurfaceWeight { get; set; }
+
+    /// <summary>The ray must be opaque by (1 + margin) x the photo's depth.</summary>
+    public float SolidSurfaceMargin { get; set; } = 0.15f;
+
     /// <summary>In front = closer than (1 - margin) x the photo's depth.</summary>
     public float FreeSpaceMargin { get; set; } = 0.15f;
 
@@ -42,7 +53,7 @@ public sealed partial class SplatTrainerGpu
 
     bool _freeBuilt;   // this trainer's pipelines carry the //FREE: lines (FreeSpace when they were built)
     GPUComputePipeline? _freeSpacePrep;
-    MemoryBuffer1D<float, Stride1D.Dense>? _freePx;     // 2 per pixel: threshold 1/z, weight
+    MemoryBuffer1D<float, Stride1D.Dense>? _freePx;     // 4 per pixel: front 1/z, free weight, far 1/z, solid weight
     MemoryBuffer1D<float, Stride1D.Dense>? _freeNoMap;
     GPUBuffer? _freeCfgBuf;
 
@@ -63,29 +74,36 @@ public sealed partial class SplatTrainerGpu
     {
         var accel = _gpu.WebGPUAccelerator;
         _freeSpacePrep ??= MakePipeline(SplatTrainerShaders.FreeSpacePrep, "free_space_prep");
-        _freeCfgBuf ??= _device!.CreateBuffer(new GPUBufferDescriptor { Size = 48, Usage = GPUBufferUsage.Uniform | GPUBufferUsage.CopyDst });
+        _freeCfgBuf ??= _device!.CreateBuffer(new GPUBufferDescriptor { Size = 64, Usage = GPUBufferUsage.Uniform | GPUBufferUsage.CopyDst });
         _freeNoMap ??= accel.Allocate1D<float>(4);
-        if (_freePx == null || _freePx.Length < 2L * pixels)
+        if (_freePx == null || _freePx.Length < 4L * pixels)
         {
             _freePx?.Dispose();
-            _freePx = accel.Allocate1D<float>(2L * pixels);
+            _freePx = accel.Allocate1D<float>(4L * pixels);
         }
-        bool mapped = FreeSpaceWeight > 0f && _depthMaps != null;
+        bool mapped = (FreeSpaceWeight > 0f || SolidSurfaceWeight > 0f) && _depthMaps != null;
         var f = new float[]
         {
             mapped ? _depthScale : 0f, mapped ? _depthMapW : 1f, mapped ? _depthMapH : 1f, Math.Max(0, FreeSpaceRadius),
             1f - Math.Clamp(FreeSpaceMargin, 0f, 0.9f), FreeSpaceWeight / Math.Max(1, pixels), FreeSpaceCover ? 1f : 0f, 0f,
+            1f + Math.Clamp(SolidSurfaceMargin, 0f, 4f), SolidSurfaceWeight / Math.Max(1, pixels), 0f, 0f,
         };
         var nu = new uint[] { (uint)_width, (uint)_height, mapped ? (uint)_depthMapOffset : 0u, 0u };
-        var bytes = new byte[48];
-        Buffer.BlockCopy(f, 0, bytes, 0, 32);
-        Buffer.BlockCopy(nu, 0, bytes, 32, 16);
+        var bytes = new byte[64];
+        Buffer.BlockCopy(f, 0, bytes, 0, 48);
+        Buffer.BlockCopy(nu, 0, bytes, 48, 16);
         _queue!.WriteBuffer(_freeCfgBuf, 0, bytes);
         DispatchLinear(_freeSpacePrep, pixels, groupSize: 256, entries: new[]
         {
             Buf(0, (mapped ? _depthMaps! : _freeNoMap).GetGPUBuffer()!), Buf(1, _freePx.GetGPUBuffer()!), Buf(2, _freeCfgBuf),
         });
     }
+
+    /// <summary>
+    /// Gate only: the last forward's final transmittance per pixel (CPU transfer: one float a pixel, at gate scale). With
+    /// nothing behind the photo's surface it is the solid-surface term's T_s.
+    /// </summary>
+    public Task<float[]> ReadFinalTransmittanceAsync() => _outFinalT!.CopyToHostAsync<float>(0, (long)_width * _height);
 
     /// <summary>The backward's binding 17 (call after <see cref="DispatchFreeSpacePrep"/>).</summary>
     GPUBindGroupEntry FreeSpaceEntry() => Buf(17, _freePx!.GetGPUBuffer()!);

@@ -236,6 +236,15 @@ public partial class Studio : IAsyncDisposable
         if (query.TryGetValue("freespacemargin", out var fsmq) && float.TryParse(fsmq, System.Globalization.NumberStyles.Float,
                 System.Globalization.CultureInfo.InvariantCulture, out var fsmv)) FreeSpaceMargin = Math.Clamp(fsmv, 0f, 0.9f);
         if (query.TryGetValue("freespacer", out var fsrq) && int.TryParse(fsrq, out var fsrv)) FreeSpaceRadius = Math.Clamp(fsrv, 0, 8);
+        // &solid=X: the solid-surface term (SplatTrainerGpu.SolidSurfaceWeight; needs the free-space build and the depth maps).
+        if (query.TryGetValue("solid", out var solidQ) && float.TryParse(solidQ, System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var solidV))
+        {
+            SolidSurfaceOption = Math.Clamp(solidV, 0f, 100f);
+            if (SolidSurfaceOption > 0f) { SplatTrainerGpu.FreeSpace = true; MultiViewGenerationService.KeepDepthTargets = true; }
+        }
+        if (query.TryGetValue("solidmargin", out var solidMQ) && float.TryParse(solidMQ, System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var solidMV)) SolidSurfaceMargin = Math.Clamp(solidMV, 0f, 4f);
         // &freespacecover=1: the free-space push scaled by the opacity behind the splats in front (SplatTrainerGpu.FreeSpaceCover).
         if (query.TryGetValue("freespacecover", out var fscq)) FreeSpaceCover = fscq is "1" or "true";
         if (query.TryGetValue("depthcarvemargin", out var dcmq) && float.TryParse(dcmq, System.Globalization.NumberStyles.Float,

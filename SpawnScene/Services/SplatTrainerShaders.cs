@@ -1120,7 +1120,11 @@ fn splat_rgb(i : u32, pos : vec3<f32>, dc : vec3<f32>) -> vec3<f32> {
 // opacity BEHIND the splats in front (held constant in the step). A floater in front of a wall has B ~ 1 and gets the full
 // push; splats in front of nothing (a blown-out window DAv3 calls far: Bathroom 2026-10-13, the push opened a see-through
 // hole there) have B ~ 0 and keep their opacity.
-//FREE: @group(0) @binding(17) var<storage, read> free_px : array<f32>;   // 2 per pixel: threshold 1/z, weight
+// Solid surface (SplatTrainerGpu.SolidSurfaceWeight, TJ 2026-12-07: a see-through pine cone, walls that are not walls): the
+// same map says the ray ENDS at the photo's surface, so the light left after the last splat nearer than (1 + margin) x that
+// depth (T_s) is loss. A see-through object or a fog-thin wall leaves light through and pays; an opaque surface pays nothing.
+// The true gradient: every splat nearer than the far threshold gets dL/dalpha = -w T_s / (1 - alpha).
+//FREE: @group(0) @binding(17) var<storage, read> free_px : array<f32>;   // 4 per pixel: front 1/z, free weight, far 1/z, solid weight
 
 fn densify_abs_add(i : u32, v : f32) {
     var old = atomicLoad(&densify_abs[i]);
@@ -1176,6 +1180,9 @@ fn raster_backward(
 //FREE:     var free_w = 0.0;
 //FREE:     var free_tf = -1.0;
 //FREE:     var free_b = 1.0;
+//FREE:     var solid_thr = 0.0;
+//FREE:     var solid_w = 0.0;
+//FREE:     var solid_ts = -1.0;
     var sky_term = 0.0;
     if (inside) {
         let o = py * u32(u.viewport.x) + px;
@@ -1191,8 +1198,10 @@ fn raster_backward(
         my_end = min(max(end_idx[o], range.x), range.y);
         dL = vec3<f32>(dL_dpix[o * 3u + 0u], dL_dpix[o * 3u + 1u], dL_dpix[o * 3u + 2u]);
 //DEPTH:         dLd = depth_io[u32(u.viewport.x) * u32(u.viewport.y) + o];
-//FREE:         free_thr = free_px[o * 2u];
-//FREE:         free_w = free_px[o * 2u + 1u];
+//FREE:         free_thr = free_px[o * 4u];
+//FREE:         free_w = free_px[o * 4u + 1u];
+//FREE:         solid_thr = free_px[o * 4u + 2u];
+//FREE:         solid_w = free_px[o * 4u + 3u];
     }
 
     // Colour accumulated by everything BEHIND the splat currently being processed.
@@ -1268,6 +1277,8 @@ fn raster_backward(
 //FREE:             let free_first = free_front && free_tf < 0.0;
 //FREE:             free_tf = select(free_tf, t, free_first);
 //FREE:             free_b = select(free_b, select(1.0, clamp(1.0 - t_final / max(t, 1e-6), 0.0, 1.0), free_w < 0.0), free_first);
+//FREE:             let solid_in = solid_w > 0.0 && sb_z[s] > 0.0 && 1.0 / sb_z[s] >= solid_thr;
+//FREE:             solid_ts = select(solid_ts, t, solid_in && solid_ts < 0.0);
             t = clamp(t / max(1.0 - alpha, 1e-4), 0.0, 1e4);
             let w = alpha * t;
 
@@ -1283,6 +1294,7 @@ fn raster_backward(
             // &skymap: the learned sky behind the pixel is a per-pixel background (sky_dot = dot(sky, dL)).
             dL_dalpha = dL_dalpha - t_final / max(1.0 - alpha, 1e-4) * sky_term;
 //FREE:             dL_dalpha = dL_dalpha + select(0.0, abs(free_w) * free_b * free_tf / max(1.0 - alpha, 1e-4), free_front);
+//FREE:             dL_dalpha = dL_dalpha - select(0.0, solid_w * solid_ts / max(1.0 - alpha, 1e-4), solid_in);
 //DEPTH:             dL_dalpha = dL_dalpha + (sb_invz[s] - rec_inv) * t * dLd;
 //DEPTH:             contrib_d = w * dLd;
 
@@ -1792,10 +1804,11 @@ fn inv_depth_l1(@builtin(workgroup_id) wid : vec3<u32>, @builtin(local_invocatio
 struct FreeCfg {
     f : vec4<f32>,   // x = map scale (0 = no map), y = map width, z = map height, w = min radius (map px)
     g : vec4<f32>,   // x = 1 - margin, y = weight per pixel, z = 1: cover mode (the weight is written negative)
+    h : vec4<f32>,   // x = 1 + solid margin, y = solid-surface weight per pixel
     n : vec4<u32>,   // x = viewport width, y = viewport height, z = map offset (floats)
 };
 @group(0) @binding(0) var<storage, read> depth_maps : array<f32>;
-@group(0) @binding(1) var<storage, read_write> free_px : array<f32>;
+@group(0) @binding(1) var<storage, read_write> free_px : array<f32>;   // 4 per pixel (SplatTrainerShaders backward //FREE:)
 @group(0) @binding(2) var<uniform> cfg : FreeCfg;
 
 fn map_at(x : i32, y : i32) -> f32 {
@@ -1809,6 +1822,7 @@ fn free_space_prep(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_
     let p = gid.x + gid.y * nwg.x * 256u;   // 2D past 65535 groups (DispatchLinear)
     if (p >= cfg.n.x * cfg.n.y) { return; }
     var thr = 0.0;
+    var far = 0.0;
     if (cfg.f.x > 0.0) {
         let px = p % cfg.n.x;
         let py = p / cfg.n.x;
@@ -1816,15 +1830,20 @@ fn free_space_prep(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_
         let my = i32(round((f32(py) + 0.5) * cfg.f.z / f32(cfg.n.y) - 0.5));
         let r = i32(cfg.f.w);
         var m = 3.0e38;
+        var mm = 0.0;   // the FARTHEST map depth in the window: at an edge the ray may end on either side
         for (var dy = -r; dy <= r; dy = dy + 1) {
             for (var dx = -r; dx <= r; dx = dx + 1) {
-                m = min(m, map_at(mx + dx, my + dy));
+                let d = map_at(mx + dx, my + dy);
+                m = min(m, d);
+                mm = max(mm, d);
             }
         }
-        if (m > 0.0) { thr = 1.0 / (cfg.g.x * m * cfg.f.x); }
+        if (m > 0.0) { thr = 1.0 / (cfg.g.x * m * cfg.f.x); far = 1.0 / (cfg.h.x * mm * cfg.f.x); }
     }
-    free_px[p * 2u] = thr;
-    free_px[p * 2u + 1u] = select(0.0, select(cfg.g.y, -cfg.g.y, cfg.g.z > 0.5), thr > 0.0);
+    free_px[p * 4u] = thr;
+    free_px[p * 4u + 1u] = select(0.0, select(cfg.g.y, -cfg.g.y, cfg.g.z > 0.5), thr > 0.0);
+    free_px[p * 4u + 2u] = far;
+    free_px[p * 4u + 3u] = select(0.0, cfg.h.y, far > 0.0);
 }
 ";
 

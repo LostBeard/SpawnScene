@@ -243,6 +243,8 @@ public partial class Studio : IAsyncDisposable
             SolidSurfaceOption = Math.Clamp(solidV, 0f, 100f);
             if (SolidSurfaceOption > 0f) { SplatTrainerGpu.FreeSpace = true; MultiViewGenerationService.KeepDepthTargets = true; }
         }
+        if (query.TryGetValue("solidend", out var solidEQ) && float.TryParse(solidEQ, System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var solidEV)) SolidSurfaceEnd = Math.Clamp(solidEV, 0f, 1f);
         if (query.TryGetValue("solidmargin", out var solidMQ) && float.TryParse(solidMQ, System.Globalization.NumberStyles.Float,
                 System.Globalization.CultureInfo.InvariantCulture, out var solidMV)) SolidSurfaceMargin = Math.Clamp(solidMV, 0f, 4f);
         // &freespacecover=1: the free-space push scaled by the opacity behind the splats in front (SplatTrainerGpu.FreeSpaceCover).

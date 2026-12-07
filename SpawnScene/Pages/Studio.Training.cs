@@ -197,6 +197,12 @@ public partial class Studio
     /// photo's surface is loss (TJ 2026-12-07: a see-through pine cone, a room of fog). 0 = off. Judged by [Thickness].
     /// </summary>
     public static float SolidSurfaceOption { get; set; }
+    /// <summary>
+    /// <c>&amp;solidend=F</c>: the solid-surface weight decays exponentially from X to F x X over the run (1 = flat). At a flat 0.3
+    /// it cost the well-captured scenes (Kitchen 31.54 -> 29.71, Bicycle 24.74 -> 23.85, 2026-12-07) while fixing the pine
+    /// cone's room: let it shape the geometry early and the photos refine it late.
+    /// </summary>
+    public static float SolidSurfaceEnd { get; set; } = 1f;
     /// <summary><c>&amp;solidmargin=M</c>: the ray must be opaque by (1 + M) x the photo's depth.</summary>
     public static float SolidSurfaceMargin { get; set; } = 0.15f;
     /// <summary><c>&amp;freespacemargin=M</c>: in front = closer than (1 - M) x the photo's depth.</summary>
@@ -806,7 +812,8 @@ public partial class Studio
             if (SolidSurfaceOption > 0f)
                 Console.WriteLine(depthTargets == null ? "[Train] solid surface: the generate kept no depth maps - off"
                     : !SplatTrainerGpu.FreeSpace ? "[Train] solid surface: the trainer could not build it - off"
-                    : $"[Train] solid surface: weight {SolidSurfaceOption:G3}, opaque by {1f + SolidSurfaceMargin:P0} of the photo's depth, radius {FreeSpaceRadius}");
+                    : $"[Train] solid surface: weight {SolidSurfaceOption:G3}" + (SolidSurfaceEnd < 1f ? $" -> {SolidSurfaceOption * SolidSurfaceEnd:G3}" : "") +
+                      $", opaque by {1f + SolidSurfaceMargin:P0} of the photo's depth, radius {FreeSpaceRadius}");
             _trainer.FreeSpaceMargin = FreeSpaceMargin;
             _trainer.FreeSpaceRadius = FreeSpaceRadius;
             _trainer.FreeSpaceCover = FreeSpaceCover;
@@ -997,7 +1004,9 @@ public partial class Studio
                         _trainer.DepthLossWeight = DepthLossOption > 0f
                             ? TrainingSchedule.ExponentialLr(DepthLossOption, DepthLossOption * 0.01f, it, iterations) : 0f;
                         _trainer.FreeSpaceWeight = FreeSpaceOption;
-                        _trainer.SolidSurfaceWeight = SolidSurfaceOption;
+                        _trainer.SolidSurfaceWeight = SolidSurfaceOption > 0f && SolidSurfaceEnd < 1f
+                            ? TrainingSchedule.ExponentialLr(SolidSurfaceOption, SolidSurfaceOption * Math.Max(SolidSurfaceEnd, 1e-4f), it, iterations)
+                            : SolidSurfaceOption;
                     }
                     else _trainer.SetDepthTarget(null);
                 }

@@ -178,6 +178,67 @@ public partial class Studio
         }
     }
 
+    /// <summary>
+    /// SURFACE THICKNESS (SplatTrainerShaders.FloaterCensus, agree[13..21]) on scenes with a known answer. A wall of opaque
+    /// tiles: every covered pixel goes from 10% to 90% covered on the wall itself, so it must read SOLID. The same wall
+    /// behind a veil of half-transparent tiles at half its depth (TJ 2026-12-07: the see-through pine cone): each pixel is
+    /// 10% covered at the veil and 90% only at the wall, (6 - 3) / surface &gt;= 50%, so it must read THICK. The veil made
+    /// opaque must read solid again: the measure sees opacity, not merely two layers. Each case is the others' red check -
+    /// a measure that always says solid fails the veil, one that always says thick fails the wall.
+    /// </summary>
+    async Task<bool> SurfaceThicknessGateAsync(CameraParams cam)
+    {
+        var accel = _gpuService.WebGPUAccelerator;
+        var right = cam.Right; var up = Vector3.Normalize(cam.Up); var fwd = Vector3.Normalize(cam.Forward);
+        float halfW(float d) => d * 0.5f * cam.Width / cam.FocalX;
+        async Task<SplatTrainerGpu.SurfaceThickness> MeasureAsync(float veilOpacity)
+        {
+            var rows = new List<float>();
+            void Sheet(float depth, float opacity)
+            {
+                float ww = halfW(depth), wh = ww * cam.Height / cam.Width;
+                const int gx = 16, gy = 12;
+                for (int j = 0; j < gy; j++)
+                    for (int i = 0; i < gx; i++)
+                    {
+                        float x = -ww * 1.2f + 2.4f * ww * (i + 0.5f) / gx, y = -wh * 1.2f + 2.4f * wh * (j + 0.5f) / gy;
+                        var p = cam.Position + fwd * depth + right * x + up * y;
+                        var sc = new Vector3(2.4f * ww / gx, 2.4f * wh / gy, 0.01f);
+                        var a = Vector3.Abs(fwd);
+                        if (a.X >= a.Y && a.X >= a.Z) sc = new Vector3(sc.Z, sc.Y, sc.X);
+                        else if (a.Y >= a.X && a.Y >= a.Z) sc = new Vector3(sc.X, sc.Z, sc.Y);
+                        rows.AddRange(new[] { p.X, p.Y, p.Z, 0.5f, 0.5f, 0.5f, sc.X, sc.Y, sc.Z, opacity, 0f, 0f, 0f, 1f });
+                    }
+            }
+            Sheet(6f, 0.99f);
+            if (veilOpacity > 0f) Sheet(3f, veilOpacity);
+            int n = rows.Count / SplatFormat.Floats;
+            using var trainer = new SplatTrainerGpu(_gpuService);
+            trainer.Initialize();
+            await trainer.ResizeAsync(cam.Width, cam.Height, n, keysPerSplat: 64);
+            using var buf = accel.Allocate1D<float>(rows.Count);
+            buf.CopyFromCPU(rows.ToArray());
+            await accel.SynchronizeAsync();
+            trainer.ResetFloaterCensus(n);
+            await trainer.AccumulateFloaterCensusAsync(buf, n, cam, 0.5f, 20f, 0.1f);
+            if (trainer.LastOverflowed) Console.WriteLine("[TrainerGate] surface thickness: key overflow");
+            return await trainer.ReadSurfaceThicknessAsync();
+        }
+        var wall = await MeasureAsync(0f);
+        // A tile's sigma is a whole tile, so a pixel sums ~5.7 tiles' alpha (itself, 4 at 1 sigma, 4 at 1.4, 4 at 2 ...):
+        // 0.12 a tile leaves T ~ exp(-0.69) ~ 0.5 behind the veil - 10% covered there, 90% only at the wall.
+        var veil = await MeasureAsync(0.12f);
+        var opaqueVeil = await MeasureAsync(0.99f);
+        Console.WriteLine($"[TrainerGate] surface thickness: wall {wall}; half-transparent veil over it {veil}; opaque veil {opaqueVeil}");
+        if (!(wall.Covered > 0 && wall.Solid > 0.95 && veil.Thick > 0.95 && opaqueVeil.Solid > 0.95))
+        {
+            Console.WriteLine("[TrainerGate] FAIL: surface thickness");
+            return false;
+        }
+        Console.WriteLine("[TrainerGate] surface thickness PASS");
+        return true;
+    }
+
     async Task<bool> FloaterCensusGateAsync(CameraParams cam)
     {
         var accel = _gpuService.WebGPUAccelerator;

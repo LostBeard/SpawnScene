@@ -1534,7 +1534,32 @@ public partial class Studio
         if (photoDepth != null && carve) await MeasureAgainstPhotoDepthAsync(packed, n, views, box, w, h, photoDepth, "after the end carve");
         // The independent one: the held-out photos' own depth maps, on the scene as it will be saved (no-op without held-out photos).
         if (photoDepth != null) await MeasureAgainstPhotoDepthAsync(packed, n, views, box, w, h, photoDepth, "(final scene)", heldOut: true);
+        // Surface thickness of the scene as it will be saved (TJ 2026-12-07: a see-through pine cone and walls that are not
+        // walls, which every measure above passed): the training photos' views, and the held-out photos' if there are any.
+        var thSup = await MeasureSurfaceThicknessAsync(packed, n, views.Where(v => v.UsedForSupervision).Select(v => v.Camera.ScaledTo(w, h)), box);
+        Console.WriteLine($"[Thickness] training photos (final scene): {thSup}");
+        if (views.Any(v => !v.UsedForSupervision))
+        {
+            var thHeld = await MeasureSurfaceThicknessAsync(packed, n, views.Where(v => !v.UsedForSupervision).Select(v => v.Camera.ScaledTo(w, h)), box);
+            Console.WriteLine($"[Thickness] held-out photos (final scene): {thHeld}");
+        }
         return carve && (report.Floaters > 0 || (CarveUnseen && report.Unseen > 0));
+    }
+
+    /// <summary>
+    /// Measure only: SURFACE THICKNESS (SplatTrainerGpu.SurfaceThickness) over <paramref name="cams"/>, each already scaled to
+    /// the trainer's viewport. Resets the floater census (as <see cref="MeasureAgainstPhotoDepthAsync"/> does).
+    /// </summary>
+    private async Task<SplatTrainerGpu.SurfaceThickness> MeasureSurfaceThicknessAsync(MemoryBuffer1D<float, Stride1D.Dense> packed, int n,
+        IEnumerable<CameraParams> cams, SplatBounds.Aabb box)
+    {
+        _trainer!.ResetFloaterCensus(n);
+        foreach (var cam in cams)
+        {
+            var (near, far) = SplatBounds.DepthRangeFor(box, cam);
+            await _trainer.AccumulateFloaterCensusAsync(packed, n, cam, near, far, CarveFrontMargin);
+        }
+        return await _trainer.ReadSurfaceThicknessAsync();
     }
 
     /// <summary>

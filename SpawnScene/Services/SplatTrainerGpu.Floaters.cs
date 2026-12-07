@@ -24,7 +24,7 @@ public sealed partial class SplatTrainerGpu
     MemoryBuffer1D<uint, Stride1D.Dense>? _floaterHist;      // 23 words
     GPUBuffer? _floaterCfgBuf;
     GPUBuffer? _floaterDepthCfgBuf;                          // DepthRef: the view's depth map (or none)
-    MemoryBuffer1D<uint, Stride1D.Dense>? _floaterAgree;     // 13 bins: rendered surface / map depth, per pixel
+    MemoryBuffer1D<uint, Stride1D.Dense>? _floaterAgree;     // 13 bins: rendered surface / map depth, per pixel; 13..21 thickness
     MemoryBuffer1D<float, Stride1D.Dense>? _floaterNoMap;    // bound when a view has no map (the shader reads nothing)
     int _floaterViews, _floaterDepthViews;
 
@@ -47,6 +47,35 @@ public sealed partial class SplatTrainerGpu
             double all = Bins.Sum(x => (double)x);
             return $"{Views} views, {all:N0} px; rendered / photo depth: " +
                 string.Join(" ", Bins.Select((b, i) => $"{Names[i]}:{(all > 0 ? b / all : 0):P1}"));
+        }
+    }
+
+    /// <summary>
+    /// Pixels by SURFACE THICKNESS over the census's views (SplatTrainerShaders.FloaterCensus): how far apart along the ray
+    /// the pixel goes from 10% to 90% covered, relative to its depth. A solid surface is thin; a see-through object over a
+    /// wall, floaters in front of one and fuzzy walls are thick (TJ 2026-12-07). Bins: nothing, see-through (never 90%
+    /// covered), then &lt; 2%, 2-5%, 5-10%, 10-25%, 25-50%, 50-100%, &gt;= 100%.
+    /// </summary>
+    public sealed record SurfaceThickness(int Views, uint[] Bins)
+    {
+        static readonly string[] Names = { "nothing", "see-through", "<2%", "2-5%", "5-10%", "10-25%", "25-50%", "50-100%", ">=100%" };
+        /// <summary>Pixels with anything on the ray.</summary>
+        public double Covered => Bins.Skip(1).Sum(x => (double)x);
+        /// <summary>Share of covered pixels that are solid: 90% covered within 5% of the depth.</summary>
+        public double Solid => Covered > 0 ? (Bins[2] + (double)Bins[3]) / Covered : 0;
+        /// <summary>Share of covered pixels that are see-through or spread over 10% of the depth or more.</summary>
+        public double Thick => Covered > 0 ? (Bins[1] + Bins.Skip(5).Sum(x => (double)x)) / Covered : 0;
+        public static SurfaceThickness Sum(IEnumerable<SurfaceThickness> all)
+        {
+            var b = new uint[9]; int v = 0;
+            foreach (var t in all) { v += t.Views; for (int i = 0; i < 9; i++) b[i] += t.Bins[i]; }
+            return new SurfaceThickness(v, b);
+        }
+        public override string ToString()
+        {
+            double cov = Covered, all = cov + Bins[0];
+            return $"{Views} views, solid {Solid:P1} thick {Thick:P1} of covered px; empty {(all > 0 ? Bins[0] / all : 0):P1}; " +
+                string.Join(" ", Bins.Skip(1).Select((b, i) => $"{Names[i + 1]}:{(cov > 0 ? b / cov : 0):P1}"));
         }
     }
 
@@ -86,7 +115,7 @@ public sealed partial class SplatTrainerGpu
             _floaterTotals = accel.Allocate1D<float>(words);
         }
         _floaterHist ??= accel.Allocate1D<uint>(32);
-        _floaterAgree ??= accel.Allocate1D<uint>(16);
+        _floaterAgree ??= accel.Allocate1D<uint>(32);   // 13 agreement + 9 surface-thickness bins
         _floaterNoMap ??= accel.Allocate1D<float>(4);
         _floaterDepthCfgBuf ??= _device!.CreateBuffer(new GPUBufferDescriptor
         {
@@ -170,6 +199,19 @@ public sealed partial class SplatTrainerGpu
         var b = await _floaterAgree!.CopyToHostAsync<uint>(0, 13);
         return new DepthAgreement(_floaterDepthViews, b);
     }
+
+    /// <summary>The census's surface thickness since <see cref="ResetFloaterCensus"/> (CPU transfer: 9 words).</summary>
+    public async Task<SurfaceThickness> ReadSurfaceThicknessAsync()
+    {
+        await _gpu.WebGPUAccelerator.SynchronizeAsync();
+        var b = await _floaterAgree!.CopyToHostAsync<uint>(13, 9);
+        return new SurfaceThickness(_floaterViews, b);
+    }
+
+    /// <summary>The trainer's render size: a camera for the census must be scaled to it.</summary>
+    public int ViewportWidth => _width;
+    /// <summary>The trainer's render size: a camera for the census must be scaled to it.</summary>
+    public int ViewportHeight => _height;
 
     /// <summary>The census totals, 2 per splat (total, front). CPU transfer: the trainer gate only, at gate scale.</summary>
     public Task<float[]> ReadFloaterTotalsAsync(int splatCount) =>

@@ -123,6 +123,12 @@ public partial class Studio
 
         static string F(params float[] v) => string.Join(" ",
             v.Select(x => x.ToString("R", System.Globalization.CultureInfo.InvariantCulture)));
+        // Surface thickness at each off-path view (SplatTrainerGpu.SurfaceThickness), when the trainer is still up.
+        var thickPacked = _gpuRenderer.PackedSplatBuffer;
+        int thickN = _gpuRenderer.SplatCount;
+        var thickBox = _trainer != null && thickPacked != null && thickN > 0
+            ? await SplatBounds.ComputeAsync(_gpuService.WebGPUAccelerator, thickPacked, thickN) : null;
+        var thickAll = new List<(string Name, SplatTrainerGpu.SurfaceThickness T)>();
         foreach (var (name, pos) in poses)
         {
             var fwd = panDirs.TryGetValue(name, out var pd) ? pd
@@ -141,6 +147,19 @@ public partial class Studio
             Console.WriteLine($"[Dataset] READY-FOR-CAPTURE view-{tag} - {view.Width}x{view.Height} turns=0");
             await Task.Delay(1800);
             if (WanderPicks.TryGetValue(tag, out var pts)) await PickWanderPixelsAsync(tag, view, pts, cams);
+            if (thickBox is { } tb)
+            {
+                var th = await MeasureSurfaceThicknessAsync(thickPacked!, thickN,
+                    new[] { view.ScaledTo(_trainer!.ViewportWidth, _trainer.ViewportHeight) }, tb);
+                thickAll.Add((name, th));
+                Console.WriteLine($"[Thickness] {tag}: {th}");
+            }
+        }
+        if (thickAll.Count > 0)
+        {
+            Console.WriteLine($"[Thickness] WANDER all: {SplatTrainerGpu.SurfaceThickness.Sum(thickAll.Select(x => x.T))}");
+            Console.WriteLine($"[Thickness] WANDER pan (turning around at the rig centre): " +
+                $"{SplatTrainerGpu.SurfaceThickness.Sum(thickAll.Where(x => x.Name.StartsWith("pan-")).Select(x => x.T))}");
         }
     }
 

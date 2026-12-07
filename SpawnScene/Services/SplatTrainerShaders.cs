@@ -790,6 +790,16 @@ fn exposure_adam(@builtin(local_invocation_index) li : u32) {
     /// Pixels where the map has no depth fall back to the render's surface. Every pixel with a map also adds to the
     /// agreement histogram (rendered surface / map depth, unfiltered), the scale check of the maps against the scene.
     /// </para>
+    /// <para>
+    /// SURFACE THICKNESS (agree[13..21], every pixel of every view, mapped or not; TJ 2026-12-07: the pine cone came out
+    /// semi-transparent and the room "a splatter painting ... not even walls look like walls", and no measure we had could
+    /// see it). In a room every ray ends on one solid surface, so the depth where the pixel is 10% covered (d10, T falls
+    /// through 0.9) and where it is 90% covered (d90, T through 0.1) are the same place. A see-through object over a wall,
+    /// a floater in front of one and a fuzzy wall all pull them apart. Bins: [13] nothing on the ray (T never below 0.9),
+    /// [14] never 90% covered (see-through), then (d90 - d10) / d50 in [15] &lt; 2%, [16] 2-5%, [17] 5-10%, [18] 10-25%,
+    /// [19] 25-50%, [20] 50-100%, [21] &gt;= 100%. It needs no photo and no depth map, so it scores views no photo was
+    /// taken from (Studio.Wander) as well as the photos'.
+    /// </para>
     /// </summary>
     public const string FloaterCensus = Common + @"
 @group(0) @binding(2) var<storage, read> ranges : array<vec2<u32>>;
@@ -852,6 +862,8 @@ fn floater_census(
     // walk 0 finds the surface depth, walk 1 credits the weights against it. The loop bounds are uniform across the
     // workgroup (as raster_forward's), so every barrier stays in uniform control flow.
     var surface = 3.0e38;
+    var d10 = 3.0e38;   // walk 0: depth where T falls through 0.9 / 0.1 (SURFACE THICKNESS above)
+    var d90 = 3.0e38;
     for (var walk = 0u; walk < 2u; walk = walk + 1u) {
         // Between the walks: the photo's depth replaces the render's surface where the map has one (per thread, no barrier).
         if (walk == 1u && inside && dref.f.x > 0.0) {
@@ -898,7 +910,10 @@ fn floater_census(
                     let test_t = t * (1.0 - alpha);
                     if (test_t < MIN_T) { done = true; break; }
                     if (walk == 0u) {
-                        if (test_t < 0.5) { surface = sh_depth[k]; done = true; break; }
+                        // The surface is still the first crossing of 0.5; the walk now goes on to 0.1 for d90.
+                        if (test_t < 0.9 && d10 > 1.0e38) { d10 = sh_depth[k]; }
+                        if (test_t < 0.5 && surface > 1.0e38) { surface = sh_depth[k]; }
+                        if (test_t < 0.1) { d90 = sh_depth[k]; done = true; break; }
                     } else {
                         let q = u32(alpha * t * cfg.y + 0.5);
                         if (q > 0u) {
@@ -915,6 +930,20 @@ fn floater_census(
             }
             workgroupBarrier();
             base = base + batch;
+        }
+        if (walk == 0u && inside) {
+            var tb = 13u;
+            if (d10 < 1.0e38) {
+                tb = 14u;
+                if (d90 < 1.0e38) {
+                    // Sorted front to back by centre depth, so d90 >= d10; the abs guards a tie broken either way.
+                    let rel = abs(d90 - d10) / max(surface, 1e-6);
+                    if (rel < 0.02) { tb = 15u; } else if (rel < 0.05) { tb = 16u; } else if (rel < 0.1) { tb = 17u; }
+                    else if (rel < 0.25) { tb = 18u; } else if (rel < 0.5) { tb = 19u; } else if (rel < 1.0) { tb = 20u; }
+                    else { tb = 21u; }
+                }
+            }
+            atomicAdd(&agree[tb], 1u);
         }
     }
 }

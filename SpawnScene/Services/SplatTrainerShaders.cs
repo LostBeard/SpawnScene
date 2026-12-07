@@ -1805,6 +1805,7 @@ struct FreeCfg {
     f : vec4<f32>,   // x = map scale (0 = no map), y = map width, z = map height, w = min radius (map px)
     g : vec4<f32>,   // x = 1 - margin, y = weight per pixel, z = 1: cover mode (the weight is written negative)
     h : vec4<f32>,   // x = 1 + solid margin, y = solid-surface weight per pixel, z/w = detail gate lo/hi (w <= z: no gate)
+    e : vec4<f32>,   // x = depth-edge guard radius (map px; 0 = off), y = max/min depth ratio above which the solid push is off
     n : vec4<u32>,   // x = viewport width, y = viewport height, z = map offset (floats)
 };
 @group(0) @binding(0) var<storage, read> depth_maps : array<f32>;
@@ -1867,6 +1868,26 @@ fn free_space_prep(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_
     free_px[p * 4u + 1u] = select(0.0, select(cfg.g.y, -cfg.g.y, cfg.g.z > 0.5), thr > 0.0);
     free_px[p * 4u + 2u] = far;
     var sw = select(0.0, cfg.h.y, far > 0.0);
+    // Depth-edge guard (2026-12-07, Kitchen held out 31.54 -> 29.68 at &solid=0.3: the added error sat in the gaps of thin
+    // things in front of far ones - a rack before a bright window, chair slats - which the 384 px map cannot resolve, so the
+    // push filled them). Near a depth edge in the map the ray may end on either side: no push there.
+    if (sw > 0.0 && cfg.e.x > 0.0) {
+        let px = p % cfg.n.x;
+        let py = p / cfg.n.x;
+        let ex = i32(round((f32(px) + 0.5) * cfg.f.y / f32(cfg.n.x) - 0.5));
+        let ey = i32(round((f32(py) + 0.5) * cfg.f.z / f32(cfg.n.y) - 0.5));
+        let er = i32(cfg.e.x);
+        var lo = 3.0e38;
+        var hi = 0.0;
+        for (var dy = -er; dy <= er; dy = dy + 1) {
+            for (var dx = -er; dx <= er; dx = dx + 1) {
+                let d = map_at(ex + dx, ey + dy);
+                lo = min(lo, d);
+                hi = max(hi, d);
+            }
+        }
+        if (!(lo > 0.0) || hi > cfg.e.y * lo) { sw = 0.0; }
+    }
     if (sw > 0.0 && cfg.h.w > cfg.h.z) {
         sw = sw * (1.0 - smoothstep(cfg.h.z, cfg.h.w, detail_at(i32(p % cfg.n.x), i32(p / cfg.n.x))));
     }

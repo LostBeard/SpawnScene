@@ -42,6 +42,13 @@ public sealed partial class SplatTrainerGpu
     /// </summary>
     public (float Lo, float Hi) SolidSurfaceDetail { get; set; }
 
+    /// <summary>
+    /// Depth-edge guard (radius in map px, ratio): no solid-surface push where the map's depth within the radius spans more
+    /// than x ratio - thin things in front of far ones (a rack before a window, chair slats) whose gaps the map cannot resolve.
+    /// Radius 0 = off.
+    /// </summary>
+    public (int Radius, float Ratio) SolidSurfaceEdge { get; set; }
+
     /// <summary>The ray must be opaque by (1 + margin) x the photo's depth.</summary>
     public float SolidSurfaceMargin { get; set; } = 0.15f;
 
@@ -81,7 +88,7 @@ public sealed partial class SplatTrainerGpu
     {
         var accel = _gpu.WebGPUAccelerator;
         _freeSpacePrep ??= MakePipeline(SplatTrainerShaders.FreeSpacePrep, "free_space_prep");
-        _freeCfgBuf ??= _device!.CreateBuffer(new GPUBufferDescriptor { Size = 64, Usage = GPUBufferUsage.Uniform | GPUBufferUsage.CopyDst });
+        _freeCfgBuf ??= _device!.CreateBuffer(new GPUBufferDescriptor { Size = 80, Usage = GPUBufferUsage.Uniform | GPUBufferUsage.CopyDst });
         _freeNoMap ??= accel.Allocate1D<float>(4);
         if (_freePx == null || _freePx.Length < 4L * pixels)
         {
@@ -94,11 +101,12 @@ public sealed partial class SplatTrainerGpu
             mapped ? _depthScale : 0f, mapped ? _depthMapW : 1f, mapped ? _depthMapH : 1f, Math.Max(0, FreeSpaceRadius),
             1f - Math.Clamp(FreeSpaceMargin, 0f, 0.9f), FreeSpaceWeight / Math.Max(1, pixels), FreeSpaceCover ? 1f : 0f, 0f,
             1f + Math.Clamp(SolidSurfaceMargin, 0f, 4f), SolidSurfaceWeight / Math.Max(1, pixels), SolidSurfaceDetail.Lo, SolidSurfaceDetail.Hi,
+            Math.Clamp(SolidSurfaceEdge.Radius, 0, 16), Math.Max(1f, SolidSurfaceEdge.Ratio), 0f, 0f,
         };
         var nu = new uint[] { (uint)_width, (uint)_height, mapped ? (uint)_depthMapOffset : 0u, 0u };
-        var bytes = new byte[64];
-        Buffer.BlockCopy(f, 0, bytes, 0, 48);
-        Buffer.BlockCopy(nu, 0, bytes, 48, 16);
+        var bytes = new byte[80];
+        Buffer.BlockCopy(f, 0, bytes, 0, 64);
+        Buffer.BlockCopy(nu, 0, bytes, 64, 16);
         _queue!.WriteBuffer(_freeCfgBuf, 0, bytes);
         DispatchLinear(_freeSpacePrep, pixels, groupSize: 256, entries: new[]
         {

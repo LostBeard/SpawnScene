@@ -203,6 +203,8 @@ public partial class Studio
     /// cone's room: let it shape the geometry early and the photos refine it late.
     /// </summary>
     public static float SolidSurfaceEnd { get; set; } = 1f;
+    /// <summary><c>&amp;solidedge=R,ratio</c>: SplatTrainerGpu.SolidSurfaceEdge - no push near depth edges of the map.</summary>
+    public static (int Radius, float Ratio) SolidSurfaceEdge { get; set; }
     /// <summary><c>&amp;soliddetail=lo,hi</c>: SplatTrainerGpu.SolidSurfaceDetail - no push where the photo has detail.</summary>
     public static (float Lo, float Hi) SolidSurfaceDetail { get; set; }
     /// <summary><c>&amp;solidmargin=M</c>: the ray must be opaque by (1 + M) x the photo's depth.</summary>
@@ -812,12 +814,14 @@ public partial class Studio
             var depthTargets = DepthLossOption > 0f || FreeSpaceOption > 0f || SolidSurfaceOption > 0f ? _multiViewService.LastDepthTargets : null;
             _trainer.SolidSurfaceMargin = SolidSurfaceMargin;
             _trainer.SolidSurfaceDetail = SolidSurfaceDetail;
+            _trainer.SolidSurfaceEdge = SolidSurfaceEdge;
             if (SolidSurfaceOption > 0f)
                 Console.WriteLine(depthTargets == null ? "[Train] solid surface: the generate kept no depth maps - off"
                     : !SplatTrainerGpu.FreeSpace ? "[Train] solid surface: the trainer could not build it - off"
                     : $"[Train] solid surface: weight {SolidSurfaceOption:G3}" + (SolidSurfaceEnd < 1f ? $" -> {SolidSurfaceOption * SolidSurfaceEnd:G3}" : "") +
                       $", opaque by {1f + SolidSurfaceMargin:P0} of the photo's depth, radius {FreeSpaceRadius}" +
-                      (SolidSurfaceDetail.Hi > SolidSurfaceDetail.Lo ? $", off where the photo's detail > {SolidSurfaceDetail.Lo:G3}..{SolidSurfaceDetail.Hi:G3}" : ""));
+                      (SolidSurfaceDetail.Hi > SolidSurfaceDetail.Lo ? $", off where the photo's detail > {SolidSurfaceDetail.Lo:G3}..{SolidSurfaceDetail.Hi:G3}" : "") +
+                      (SolidSurfaceEdge.Radius > 0 ? $", off within {SolidSurfaceEdge.Radius} map px of a depth edge > x{SolidSurfaceEdge.Ratio:G3}" : ""));
             _trainer.FreeSpaceMargin = FreeSpaceMargin;
             _trainer.FreeSpaceRadius = FreeSpaceRadius;
             _trainer.FreeSpaceCover = FreeSpaceCover;

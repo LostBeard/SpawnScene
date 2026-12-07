@@ -243,6 +243,13 @@ public partial class Studio : IAsyncDisposable
             SolidSurfaceOption = Math.Clamp(solidV, 0f, 100f);
             if (SolidSurfaceOption > 0f) { SplatTrainerGpu.FreeSpace = true; MultiViewGenerationService.KeepDepthTargets = true; }
         }
+        if (query.TryGetValue("solidedge", out var solidXQ))
+        {
+            var ep = solidXQ.Split(',');
+            if (ep.Length == 2 && int.TryParse(ep[0], out var er)
+                && float.TryParse(ep[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var eratio))
+                SolidSurfaceEdge = (Math.Clamp(er, 0, 16), Math.Max(1f, eratio));
+        }
         if (query.TryGetValue("soliddetail", out var solidDQ))
         {
             var parts = solidDQ.Split(',');

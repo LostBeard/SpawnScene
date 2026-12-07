@@ -406,6 +406,33 @@ public partial class Studio
             }
             n0 = await LoadAsync(Sheets(false));   // the target back to the scene's own render for the threshold case
 
+            // Depth-edge guard (SolidSurfaceEdge): with the wall's own smooth map the guarded push equals the unguarded one; with a
+            // map that is a 4-px checkerboard of depths 6 and 12 (an edge within 2 px of every pixel) it must vanish, while the
+            // same map unguarded still pushes (the red check: the map alone does not switch it off).
+            trainer.SolidSurfaceEdge = (2, 1.3f);
+            var gEdgeSmooth = await GradsAsync(n0, lambda, 0.15f);
+            bool smoothSame = picks.All(i => MathF.Abs(gEdgeSmooth[i] - g[i]) <= 0.02f * MathF.Abs(g[i]));
+            var edgy = new float[pixels];
+            for (int y = 0; y < cam.Height; y++)
+                for (int x = 0; x < cam.Width; x++)
+                    edgy[y * cam.Width + x] = (((x / 4) + (y / 4)) & 1) == 0 ? map[y * cam.Width + x] : 2f * map[y * cam.Width + x];
+            using var edgyBuf = accel.Allocate1D<float>(edgy.Length);
+            edgyBuf.CopyFromCPU(edgy);
+            await accel.SynchronizeAsync();
+            trainer.SetDepthTarget(edgyBuf, 0, cam.Width, cam.Height, 1f);
+            var gEdgeGuarded = await GradsAsync(n0, lambda, 0.15f);
+            trainer.SolidSurfaceEdge = (0, 1f);
+            var gEdgeOpen = await GradsAsync(n0, lambda, 0.15f);
+            trainer.SetDepthTarget(mapBuf, 0, cam.Width, cam.Height, 1f);
+            float guardedMax = picks.Max(i => MathF.Abs(gEdgeGuarded[i])), openMin = picks.Min(i => MathF.Abs(gEdgeOpen[i]));
+            Console.WriteLine($"[TrainerGate] solid surface depth-edge guard: smooth map {string.Join(", ", picks.Select(i => $"{gEdgeSmooth[i]:G4}"))} " +
+                $"(unguarded {string.Join(", ", picks.Select(i => $"{g[i]:G4}"))}); 4-px depth checkerboard: guarded max |g| {guardedMax:G3}, unguarded min {openMin:G3}");
+            if (!smoothSame || !(openMin > 0.25f * gMin) || !(guardedMax < 0.02f * openMin))
+            {
+                Console.WriteLine("[TrainerGate] FAIL: solid surface depth-edge guard");
+                return false;
+            }
+
             // 2. An opaque sheet behind the threshold: it gets nothing, the wall's push is unchanged; then the band takes it in.
             int n1 = await LoadAsync(withBehind);
             var gb = await GradsAsync(n1, lambda, 0.15f);
@@ -443,6 +470,7 @@ public partial class Studio
         {
             trainer.SolidSurfaceWeight = 0f;
             trainer.SolidSurfaceDetail = (0f, 0f);
+            trainer.SolidSurfaceEdge = (0, 1f);
             trainer.SetDepthTarget(null);
         }
     }

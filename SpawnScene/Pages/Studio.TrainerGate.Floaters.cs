@@ -249,6 +249,126 @@ public partial class Studio
     /// of 1.5 (threshold 15) takes the opaque sheet into the band, T_s ~ 0 and the push must vanish. It trains: opacity only,
     /// the wall's mean opacity rises.
     /// </summary>
+    /// <summary>
+    /// TWO OPACITIES (SplatTrainerGpu.DualOpacity) on the solid-surface scene: a wall of half-transparent tiles at depth 6 and a map
+    /// that says the wall is there. (a) With the colour target = the scene's own render (photometric terms at their minimum) the
+    /// depth terms' share D of each wall tile's opacity gradient must equal the whole opacity gradient. (b) The photos see the wall
+    /// half-transparent and the map says solid: 100 opacity-only steps with the solid term. Single opacity (the red check) makes the
+    /// RENDERED wall opaque, contradicting the photo; two opacities must keep the rendered wall near the photo while the geometric
+    /// opacity alpha rises.
+    /// </summary>
+    async Task<bool> DualOpacityGateAsync(CameraParams cam)
+    {
+        var accel = _gpuService.WebGPUAccelerator;
+        var right = cam.Right; var up = Vector3.Normalize(cam.Up); var fwd = Vector3.Normalize(cam.Forward);
+        float halfW(float d) => d * 0.5f * cam.Width / cam.FocalX;
+        int F = SplatFormat.Floats, op = SplatFormat.OffOpacity, pixels = cam.Width * cam.Height;
+        const float wallDepth = 6f;
+        var rows = new List<float>();
+        {
+            float ww = halfW(wallDepth), wh = ww * cam.Height / cam.Width;
+            const int gx = 16, gy = 12;
+            for (int j = 0; j < gy; j++)
+                for (int i = 0; i < gx; i++)
+                {
+                    float x = -ww * 1.2f + 2.4f * ww * (i + 0.5f) / gx, y = -wh * 1.2f + 2.4f * wh * (j + 0.5f) / gy;
+                    var p = cam.Position + fwd * wallDepth + right * x + up * y;
+                    var sc = new Vector3(2.4f * ww / gx, 2.4f * wh / gy, 0.01f);
+                    var a = Vector3.Abs(fwd);
+                    if (a.X >= a.Y && a.X >= a.Z) sc = new Vector3(sc.Z, sc.Y, sc.X);
+                    else if (a.Y >= a.X && a.Y >= a.Z) sc = new Vector3(sc.X, sc.Z, sc.Y);
+                    rows.AddRange(new[] { p.X, p.Y, p.Z, 0.5f, 0.5f, 0.5f, sc.X, sc.Y, sc.Z, 0.12f, 0f, 0f, 0f, 1f });
+                }
+        }
+        var packed = rows.ToArray();
+        int n = packed.Length / F;
+        WorldSpaceGeometry.ViewMatrixToCameraBasis(cam.ViewMatrix, out var sRight, out var sUp, out var sFwd, out var sPos);
+        var wallNormal = Vector3.Normalize(Vector3.Cross(right, up));
+        var wallPoint = cam.Position + fwd * wallDepth;
+        var map = new float[pixels];
+        for (int y = 0; y < cam.Height; y++)
+            for (int x = 0; x < cam.Width; x++)
+            {
+                var dir = sRight * ((x + 0.5f - cam.CenterX) / cam.FocalX) + sUp * ((cam.CenterY - (y + 0.5f)) / cam.FocalY) + sFwd;
+                map[y * cam.Width + x] = Vector3.Dot(wallPoint - sPos, wallNormal) / Vector3.Dot(dir, wallNormal);
+            }
+        using var mapBuf = accel.Allocate1D<float>(map.Length);
+        mapBuf.CopyFromCPU(map);
+        var frozen = new SplatTrainerGpu.GeometryStep(0f, 0f, 0f, 1e-9f, 1e9f);
+        var picks = new[] { 5 * 16 + 7, 6 * 16 + 8, 4 * 16 + 5 };
+
+        // One trainer per mode (the mode is read when buffers are sized). Returns (D/total per pick, rendered mean, alpha mean).
+        async Task<(float[] Ratio, double Rendered, double Alpha)?> RunAsync(bool dual)
+        {
+            bool wasFree = SplatTrainerGpu.FreeSpace, wasDual = SplatTrainerGpu.DualOpacity;
+            SplatTrainerGpu.FreeSpace = true;
+            SplatTrainerGpu.DualOpacity = dual;
+            using var trainer = new SplatTrainerGpu(_gpuService);
+            try
+            {
+                trainer.Initialize();
+                await trainer.ResizeAsync(cam.Width, cam.Height, n, keysPerSplat: 64);
+            }
+            finally { SplatTrainerGpu.FreeSpace = wasFree; SplatTrainerGpu.DualOpacity = wasDual; }
+            if (dual != trainer.DualOpacityActive) { Console.WriteLine($"[TrainerGate] FAIL: two opacities: mode {dual} but banks {trainer.DualOpacityActive}"); return null; }
+            using var buf = accel.Allocate1D<float>(packed.Length);
+            buf.CopyFromCPU(packed);
+            await accel.SynchronizeAsync();
+            trainer.InitOptimizerState(buf, n);
+            trainer.FixedBackground = Vector3.Zero;
+            trainer.DssimWeight = 0f;
+            trainer.FreeSpaceWeight = 0f;
+            trainer.SetDepthTarget(mapBuf, 0, cam.Width, cam.Height, 1f);
+            try
+            {
+                // Warm-up, then the scene's own render as the photo (the photo sees the wall half-transparent).
+                await trainer.TrainStepAsync(buf, n, cam, 0.5f, 20f, 0f, 0f, frozen, readLoss: true);
+                trainer.SetTarget(await trainer.RenderForwardAsync(buf, n, cam, 0.5f, 20f, readback: true));
+                trainer.SolidSurfaceWeight = 1f;
+                trainer.SolidSurfaceMargin = 0.15f;
+                var ratio = new float[picks.Length];
+                if (dual)
+                {
+                    // (a) one frozen step: D vs the whole opacity gradient (photometric terms at their minimum).
+                    await trainer.TrainStepAsync(buf, n, cam, 0.5f, 20f, 0f, 0f, frozen, readLoss: true);
+                    var gr = await trainer.ReadGradientsAsync(n);
+                    var d = await trainer.ReadDepthOpacityGradAsync(n);
+                    for (int k = 0; k < picks.Length; k++)
+                    {
+                        float total = gr[picks[k] * SplatTrainerGpu.GradsPerSplat + 3];
+                        ratio[k] = total != 0f ? d[picks[k]] / total : float.NaN;
+                    }
+                }
+                // (b) 100 opacity-only steps.
+                for (int k = 0; k < 100; k++)
+                    await trainer.TrainStepAsync(buf, n, cam, 0.5f, 20f, 0f, 0.1f, frozen, readLoss: k == 99);
+                var after = await buf.CopyToHostAsync<float>(0, packed.Length);
+                double rendered = 0, alpha = 0;
+                for (int i = 0; i < n; i++) rendered += after[i * F + op];
+                rendered /= n;
+                if (dual) { var (al, _) = await trainer.ReadDualOpacitiesAsync(n); alpha = al.Average(); }
+                else alpha = rendered;
+                return (ratio, rendered, alpha);
+            }
+            finally { trainer.SolidSurfaceWeight = 0f; trainer.SetDepthTarget(null); }
+        }
+        var single = await RunAsync(false);
+        var dualRun = await RunAsync(true);
+        if (single == null || dualRun == null) return false;
+        var (ratio, rendDual, alphaDual) = dualRun.Value;
+        Console.WriteLine($"[TrainerGate] two opacities: D / whole opacity gradient at the colour minimum {string.Join(", ", ratio.Select(r => $"{r:F3}"))}; " +
+            $"100 opacity-only steps, photo half-transparent, map solid: single opacity rendered {single.Value.Rendered:F3} (from 0.120); " +
+            $"two opacities rendered {rendDual:F3}, geometric alpha {alphaDual:F3}");
+        bool dOk = ratio.All(r => float.IsFinite(r) && MathF.Abs(r - 1f) < 0.05f);
+        if (!dOk || !(single.Value.Rendered > 0.4) || !(rendDual < 0.25) || !(rendDual < 0.5 * single.Value.Rendered) || !(alphaDual > rendDual + 0.2))
+        {
+            Console.WriteLine("[TrainerGate] FAIL: two opacities");
+            return false;
+        }
+        Console.WriteLine("[TrainerGate] two opacities PASS");
+        return true;
+    }
+
     async Task<bool> SolidSurfaceGateAsync(CameraParams cam)
     {
         var accel = _gpuService.WebGPUAccelerator;

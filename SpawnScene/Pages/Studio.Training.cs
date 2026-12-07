@@ -815,6 +815,9 @@ public partial class Studio
                 $"{views.Count - supervised.Count} held out");
             var depthTargets = DepthLossOption > 0f || FreeSpaceOption > 0f || SolidSurfaceOption > 0f ? _multiViewService.LastDepthTargets : null;
             _trainer.SolidSurfaceMargin = SolidSurfaceMargin;
+            if (SplatTrainerGpu.DualOpacity)
+                Console.WriteLine($"[Train] two opacities: {(_trainer.DualOpacityActive ? "on" : "REQUESTED BUT NOT BUILT")} - the depth terms reach only the geometric " +
+                    $"opacity, alpha' starts at {SplatTrainerGpu.AppearanceOpacityInit:G3}");
             _trainer.SolidSurfaceDetail = SolidSurfaceDetail;
             _trainer.SolidSurfaceEdge = SolidSurfaceEdge;
             _trainer.SolidSurfaceAgree = SolidSurfaceAgreeOption;

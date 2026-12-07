@@ -1484,6 +1484,15 @@ public partial class Studio
         if (generateIters > 0 && _activeProject != null)
         {
             // -- Generate, exactly as the button does (the project autotest's step), on the sample's photos --
+            // &preset=High (harness): the preset as the Preset buttons apply it (iterations, training size, keypoints, densify
+            // bar), as the project autotest does; &generate=N then must equal its iterations (checked below).
+            if (AutotestPreset != null && ReconstructionPresets.All.Any(p => p.Name == AutotestPreset))
+            {
+                ReconstructionPresets.Apply(_activeProject.Settings, AutotestPreset);
+                Console.WriteLine($"[Dataset] preset {AutotestPreset}: {_activeProject.Settings.TrainIterations} iterations, " +
+                    $"training size {_activeProject.Settings.TrainMaxDimension}");
+                generateIters = _activeProject.Settings.TrainIterations;
+            }
             _activeProject.Settings.TrainIterations = generateIters;
             var tg = DateTime.UtcNow;
             await GenerateMultiViewScene();

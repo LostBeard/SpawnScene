@@ -243,6 +243,11 @@ public partial class Studio : IAsyncDisposable
             SolidSurfaceOption = Math.Clamp(solidV, 0f, 100f);
             if (SolidSurfaceOption > 0f) { SplatTrainerGpu.FreeSpace = true; MultiViewGenerationService.KeepDepthTargets = true; }
         }
+        // &dualopacity=1: two opacities per splat - the depth terms reach only the geometric one (SplatTrainerGpu.DualOpacity);
+        // &appinit=X: alpha' at the start.
+        if (query.TryGetValue("dualopacity", out var dualQ)) SplatTrainerGpu.DualOpacity = dualQ is "1" or "true";
+        if (query.TryGetValue("appinit", out var appQ) && float.TryParse(appQ, System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var appV)) SplatTrainerGpu.AppearanceOpacityInit = Math.Clamp(appV, 0.01f, 0.999f);
         if (query.TryGetValue("solidagree", out var solidAQ) && solidAQ is "1" or "true")
         {
             SolidSurfaceAgreeOption = true;

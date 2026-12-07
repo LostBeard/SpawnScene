@@ -996,6 +996,7 @@ public sealed partial class SplatTrainerGpu : IDisposable
             _adamStepCount = 0;
             await stage("adam+sh");
         }
+        EnsureDualBanks(splatCount, carried);   // &dualopacity: alpha' banks (carried like Adam) + this step's D
         _lossSum = accel.Allocate1D<float>(1);
         _lossStepsPending = 0;
 
@@ -1407,6 +1408,13 @@ public sealed partial class SplatTrainerGpu : IDisposable
                 await Stage($"carried SH Adam m {part}");
                 _adamShV[part] = await CarryBankAsync(_adamShV[part], adamSrc, priorCount, newCount, ShMomentWords);
                 await Stage($"carried SH Adam v {part}");
+            }
+            if (_appLogit != null && _appMoments != null)
+            {
+                // &dualopacity: a child takes its parent's alpha' (the feature map), the moments follow Adam's map.
+                _appLogit = await CarryBankAsync(_appLogit, featSrc, priorCount, newCount, 1);
+                _appMoments = await CarryBankAsync(_appMoments, adamSrc, priorCount, newCount, 2);
+                await Stage("carried alpha'");
             }
         }
 
@@ -2036,6 +2044,7 @@ public sealed partial class SplatTrainerGpu : IDisposable
     public void InitOptimizerState(MemoryBuffer1D<float, Stride1D.Dense> splatBuf, int splatCount)
     {
         SeedLogits(splatBuf, splatCount);
+        DualSeed(splatBuf, splatCount, freshStart: true);   // alpha' = its start value everywhere, alpha = rendered / alpha'
         _adamM!.MemSetToZero();
         _adamV!.MemSetToZero();
         foreach (var m in _adamShM) m?.MemSetToZero();
@@ -2057,6 +2066,8 @@ public sealed partial class SplatTrainerGpu : IDisposable
             Buf(0, splatGpu), Buf(1, _opacityLogit!.GetGPUBuffer()!), Buf(2, _dimsBuf!),
             Buf(3, _logScale!.GetGPUBuffer()!),
         });
+        // &dualopacity: the row holds the RENDERED opacity; alpha = rendered / alpha' (alpha' carried through densify).
+        DualSeed(splatBuf, splatCount, freshStart: false);
     }
 
     /// <summary>Convert packed linear RGB to SH DC once before the first training step (once per TRAINER: the gates
@@ -2444,6 +2455,15 @@ public sealed partial class SplatTrainerGpu : IDisposable
         _adamStepCount++;
         WriteVec4(_adamCfgBuf!, colourLr, opacityLr, _adamStepCount, splatCount);
         WriteVec4(_adamFlagsBuf!, SkipZeroGradientSteps ? 1f : 0f, McmcOpacityReg / Math.Max(1, splatCount), 0f, 0f);
+        if (DualOpacityActive && _depthOpGrad != null)
+        {
+            // &dualopacity: D (the depth terms' share of the opacity gradient) for this view, then Adam with the split.
+            _depthOpGrad.MemSetToZero();
+            accel.FlushPendingCommands();   // the clear ahead of the raw dispatch
+            if (_freeBuilt) DispatchDepthOpacityGrad(splatBuf);
+            DispatchAdamDual(splatGpu, splatCount);
+        }
+        else
         DispatchLinear(_adamStep!, splatCount, new[]
         {
             Buf(0, splatGpu), Buf(1, _gradFixed!.GetGPUBuffer()!),
@@ -2882,6 +2902,7 @@ public sealed partial class SplatTrainerGpu : IDisposable
         for (int part = 0; part < SphericalHarmonics.Parts; part++) { _gradShRest[part]?.Dispose(); _gradShRest[part] = null; }
         _splatColour?.Dispose(); _splatColour = null;
         _lossSum?.Dispose(); _lossSum = null;
+        DisposeDualBanks(keepOptimizerRows);
         if (keepOptimizerRows) return;
         _adamM?.Dispose(); _adamM = null;
         _adamV?.Dispose(); _adamV = null;

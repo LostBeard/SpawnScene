@@ -358,6 +358,9 @@ public partial class Studio
             // -- Solid surface: a half-transparent wall's opacity gradient vs finite differences, red checks, it trains --
             if (!await SolidSurfaceGateAsync(cam)) return;
 
+            // -- Two opacities: D = the depth terms' share; the photos keep what is seen while the prior moves the geometric one --
+            if (!await DualOpacityGateAsync(cam)) return;
+
             // -- Multi-view error count (FastGS densify): the map, the counts vs the CPU tile model, the gate, red checks --
             if (!await ErrorCountGateAsync(packedDc, n, cam, depthNear, depthFar)) return;
 

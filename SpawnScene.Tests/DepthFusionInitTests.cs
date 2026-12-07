@@ -252,6 +252,62 @@ public class DepthFusionInitTests
     }
 
     /// <summary>
+    /// The agreement maps' own tolerance (DepthFusionInit.AgreementRelTol): view 1 reads its right third 10% FARTHER - the same
+    /// wall, estimated a little off, as DAv3 does on an out-of-focus room. At 15% (the solid band, the default) view 0's
+    /// pixels landing there are corroborated; at the fusion's 3% they are not. Each tolerance is the other's red check.
+    /// </summary>
+    [Test]
+    public async Task AgreementToleranceDecidesWhetherASlightlyOffWallCounts()
+    {
+        using var context = Context.Create(b => b.CPU().EnableAlgorithms());
+        using var a = context.CreateCPUAccelerator(0);
+        Func<int, int, bool> rightThird = (x, y) => x >= 2 * W / 3;
+        async Task<(int inThird, int agreedInThird)> Run(float tol)
+        {
+            using var d0 = Depth(a, 2.5f);
+            var off = new float[W * H];
+            for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) off[y * W + x] = PlaneZ / 5f * (rightThird(x, y) ? 1.10f : 1f);
+            using var d1 = a.Allocate1D(off);
+            var cams = new CameraParams?[] { Cam(0f), Cam(0.5f) };
+            var depths = new DepthFusionInit.DepthMap?[] { new(d0, W, H), new(d1, W, H) };
+            DepthFusionInit.DepthTargets? kept = null;
+            float was = DepthFusionInit.AgreementRelTol;
+            DepthFusionInit.KeepAgreementMaps = true;
+            DepthFusionInit.AgreementRelTol = tol;
+            try
+            {
+                var r = await DepthFusionInit.FuseAsync(a, cams, depths, new[] { 0, 1 }, PlanePoints(), 4, 0.03f, 1f,
+                    keepTargets: t => kept = t, targetLongSide: 16);
+                r!.Value.Packed.Dispose();
+            }
+            finally { DepthFusionInit.KeepAgreementMaps = false; DepthFusionInit.AgreementRelTol = was; }
+            using (kept)
+            {
+                var agree = kept!.Agree!.GetAsArray1D();
+                var c0 = Cam(0f); var c1 = Cam(0.5f);
+                int inThird = 0, agreed = 0;
+                for (int y = 0; y < 12; y++)
+                    for (int x = 0; x < 16; x++)
+                    {
+                        int px = Math.Min((int)((x + 0.5f) * W / 16), W - 1), py = Math.Min((int)((y + 0.5f) * H / 12), H - 1);
+                        var world = WorldSpaceGeometry.UnprojectPixel(c0, px + 0.5f, py + 0.5f, PlaneZ);
+                        if (!WorldSpaceGeometry.Project(c1, world, out float u, out float v, out _) || u < 0 || v < 0 || u >= W || v >= H) continue;
+                        if (!rightThird((int)u, (int)v)) continue;
+                        inThird++;
+                        if (agree[kept.Views[0].Offset + y * 16 + x] == 1f) agreed++;
+                    }
+                return (inThird, agreed);
+            }
+        }
+        var loose = await Run(0.15f);
+        var strict = await Run(0.03f);
+        TestContext.WriteLine($"view 0 pixels landing in view 1's 10%-off third: {loose.inThird}; corroborated at 15%: {loose.agreedInThird}, at 3%: {strict.agreedInThird}");
+        Assert.That(loose.inThird, Is.GreaterThan(5));
+        Assert.That(loose.agreedInThird, Is.EqualTo(loose.inThird), "at 15% a wall 10% off is the same wall");
+        Assert.That(strict.agreedInThird, Is.EqualTo(0), "at 3% it is not");
+    }
+
+    /// <summary>
     /// The depth maps kept for training's depth supervision: every scaled view, resampled to the long-side budget, and
     /// map x scale = the scene's depth (the plane at 5) everywhere. View 1 is in raw units of 0.5, so its scale is 2.
     /// </summary>

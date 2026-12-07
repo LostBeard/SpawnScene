@@ -76,6 +76,13 @@ public static class DepthFusionInit
     /// </summary>
     public static bool KeepAgreementMaps { get; set; }
 
+    /// <summary>
+    /// The agreement maps' own tolerance (relative camera depth). Not the fusion's 3%: the solid-surface term only asks for
+    /// opacity within its +-15% band, and at 3% the pine cone's out-of-focus room (views 5-10% apart on the same wall) was
+    /// almost never "corroborated" - the term's gain was gone (outside views 45% -> 32% solid, 2026-12-07). Default = the band.
+    /// </summary>
+    public static float AgreementRelTol { get; set; } = 0.15f;
+
     static Action<Index1D, ArrayView1D<float, Stride1D.Dense>, ArrayView1D<int, Stride1D.Dense>, ArrayView1D<float, Stride1D.Dense>,
         ArrayView1D<float, Stride1D.Dense>, AgreeParams>? _agree;
 
@@ -322,7 +329,7 @@ public static class DepthFusionInit
                 foreach (var (k, tw, th, off) in plan)
                     _agree(tw * th, allDepth.View, offBuf.View, camBuf.View, agreeMaps.View, new AgreeParams
                     {
-                        View = k, Views = used.Count, DstOffset = (int)off, DstW = tw, DstH = th, RelTol = relTol,
+                        View = k, Views = used.Count, DstOffset = (int)off, DstW = tw, DstH = th, RelTol = AgreementRelTol,
                     });
             }
             await a.SynchronizeAsync();

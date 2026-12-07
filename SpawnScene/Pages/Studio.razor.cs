@@ -248,6 +248,8 @@ public partial class Studio : IAsyncDisposable
             SolidSurfaceAgreeOption = true;
             DepthFusionInit.KeepAgreementMaps = true;
         }
+        if (query.TryGetValue("solidagreetol", out var solidATQ) && float.TryParse(solidATQ, System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var solidATV)) DepthFusionInit.AgreementRelTol = Math.Clamp(solidATV, 0.005f, 1f);
         if (query.TryGetValue("solidedge", out var solidXQ))
         {
             var ep = solidXQ.Split(',');

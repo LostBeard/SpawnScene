@@ -116,6 +116,14 @@ public partial class Studio
             Console.WriteLine($"[Wander] pan-{k}: heading {k * 45} deg from photo 1's, {facing}/{cams.Count} photos look within 30 deg of it");
             poses.Add(($"pan-{k}", rigCentre));
         }
+        // Standing at photo 1's own seat and turning around: what a user does first in the viewer. For a capture around an
+        // object the rig centre above is INSIDE the object (TJ's pine cone, 2026-12-07: pan-6/7 were the cone's own
+        // texture smeared across the frame), so these are the turning-around views that mean something there.
+        for (int k = 0; k < 8; k++)
+        {
+            panDirs[$"seat-{k}"] = Vector3.Transform(flat0, Quaternion.CreateFromAxisAngle(up, k * MathF.PI / 4f));
+            poses.Add(($"seat-{k}", cams[0].Position));
+        }
         // And from outside it, looking back at the rig: the whole reconstruction's shape and its coverage at once.
         float reachOut = MathF.Max(Vector3.Distance(subject, cams[0].Position), 1e-3f);
         poses.Add(("over-0", rigCentre + up * (2.5f * reachOut) - flat0 * (1.5f * reachOut)));
@@ -160,6 +168,12 @@ public partial class Studio
             Console.WriteLine($"[Thickness] WANDER all: {SplatTrainerGpu.SurfaceThickness.Sum(thickAll.Select(x => x.T))}");
             Console.WriteLine($"[Thickness] WANDER pan (turning around at the rig centre): " +
                 $"{SplatTrainerGpu.SurfaceThickness.Sum(thickAll.Where(x => x.Name.StartsWith("pan-")).Select(x => x.T))}");
+            Console.WriteLine($"[Thickness] WANDER seat (turning around at photo 1's seat): " +
+                $"{SplatTrainerGpu.SurfaceThickness.Sum(thickAll.Where(x => x.Name.StartsWith("seat-")).Select(x => x.T))}");
+            // The views that look at the scene from outside its subject: close-N sits at the subject's surface and pan-N at
+            // the rig centre, both INSIDE the object of a capture around one (the 12-07 pine cone), where nothing is solid.
+            Console.WriteLine($"[Thickness] WANDER outside (in, up, low, out, mid, over, seat): " +
+                $"{SplatTrainerGpu.SurfaceThickness.Sum(thickAll.Where(x => !x.Name.StartsWith("close-") && !x.Name.StartsWith("pan-")).Select(x => x.T))}");
         }
     }
 

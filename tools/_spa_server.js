@@ -24,7 +24,13 @@ for (const dsRoot of [path.join(root, 'datasets'),
     try {
       const m = JSON.parse(fs.readFileSync(mf, 'utf8'));
       if (!m.source || !m.imageDir) continue;
-      const dir = path.join(m.source, m.imageDir);
+      let dir = path.join(m.source, m.imageDir);
+      // The source drive's LETTER moves (C: -> E: -> F: for the Downloads datasets, 2026-12-07: every benchmark run
+      // failed "gave 0 image(s)" because the manifests still said E:). Same path on another drive = the same dataset.
+      if (!fs.existsSync(dir) && /^[A-Za-z]:/.test(dir)) {
+        const moved = 'DEFGHIJKLMNOPQRSTUVWXYZ'.split('').map(d => d + dir.slice(1)).find(p => fs.existsSync(p));
+        if (moved) { console.log(`moved ${dir} -> ${moved}`); dir = moved; }
+      }
       if (!fs.existsSync(dir)) continue;
       const prefix = `/datasets/${name}/${m.imageDir}`;
       if (mounts.some(x => x.prefix === prefix)) continue;

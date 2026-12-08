@@ -179,6 +179,89 @@ public partial class Studio
     /// Hands a float RGB frame (w x h x 3, 0-1) to the harness as <c>TRAINER-RENDER key</c> (it saves the hidden canvas as
     /// <c>...__key.png</c>). Used for the trainer's renders and, with <c>&amp;dumpheld=1</c>, for the training TARGETS too.
     /// </summary>
+    /// <summary>&amp;depthdump=K (harness): after training, every K-th supervised view's depth diagnostics (<see cref="DumpDepthDiagnosticsAsync"/>).</summary>
+    public static int DepthDumpOption { get; set; }
+
+    /// <summary>
+    /// Every K-th supervised view after training: one 4-panel frame (depth-&lt;photo&gt;): the render; the photo's DAv3 map depth (log grey,
+    /// the map free space uses, scaled); the rendered depth (log grey, holes - final T &gt; 0.5 - red); and render vs map: green within
+    /// +-15%, blue behind the map, red in front of 0.85 x the map (what free space pushes out), black = no map or a hole. Logs per view
+    /// the hole share, the map depth at holes vs elsewhere and the in-front share. 2026-12-08: Bigsur360's horizon went black with free
+    /// space on and was fine off; a far cut at 10-30 x rig radius did nothing - these frames say what the maps claim there. CPU transfer:
+    /// a diagnostic, a few frames a run.
+    /// </summary>
+    async Task DumpDepthDiagnosticsAsync(MemoryBuffer1D<float, Stride1D.Dense> packed, int n, IReadOnlyList<TrainingView> views, SplatBounds.Aabb box)
+    {
+        var t = _multiViewService.LastDepthTargets;
+        if (t == null || _trainer == null || DepthDumpOption <= 0) { Console.WriteLine("[DepthDump] no depth maps kept - nothing to dump"); return; }
+        var (w, h) = _trainer.Size;
+        _trainer.EnableDepthRender();
+        var I = System.Globalization.CultureInfo.InvariantCulture;
+        int k = 0;
+        for (int i = 0; i < views.Count; i++)
+        {
+            if (!views[i].UsedForSupervision) continue;
+            if (k++ % DepthDumpOption != 0) continue;
+            if (!t.Views.TryGetValue(i, out var mv)) continue;
+            var cam = views[i].Camera.ScaledTo(w, h);
+            var (near, far) = SplatBounds.DepthRangeFor(box, cam);
+            var rgb = await _trainer.RenderForwardAsync(packed, n, cam, near, far, readback: true, depth: true);
+            var invz = await _trainer.ReadRenderedInverseDepthAsync();
+            var T = await _trainer.ReadFinalTransmittanceAsync();
+            var map = await t.Maps.CopyToHostAsync<float>(mv.Offset, (long)mv.Width * mv.Height);
+            var frame = new float[4 * w * h * 3];
+            int W4 = 4 * w;
+            static float LogGrey(float d, float lo, float hi) => d <= 0 ? 0f : Math.Clamp((MathF.Log(d) - lo) / MathF.Max(1e-6f, hi - lo), 0f, 1f);
+            var mapAt = new float[w * h];
+            var rend = new float[w * h];
+            var allD = new List<float>();
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    int mx = Math.Clamp((int)MathF.Round((x + 0.5f) * mv.Width / w - 0.5f), 0, mv.Width - 1);
+                    int my = Math.Clamp((int)MathF.Round((y + 0.5f) * mv.Height / h - 0.5f), 0, mv.Height - 1);
+                    float m = map[my * mv.Width + mx] * mv.Scale;
+                    int p = y * w + x;
+                    mapAt[p] = m;
+                    float a = 1f - T[p];
+                    rend[p] = invz[p] > 0f && a > 1e-3f ? a / invz[p] : 0f;
+                    if (m > 0f) allD.Add(m);
+                    if (rend[p] > 0f) allD.Add(rend[p]);
+                }
+            allD.Sort();
+            float lo = allD.Count > 0 ? MathF.Log(allD[(int)(allD.Count * 0.01)]) : 0f, hi = allD.Count > 0 ? MathF.Log(allD[(int)(allD.Count * 0.99)]) : 1f;
+            int holes = 0, holesMapped = 0, opaque = 0, inFront = 0, behind = 0, agree = 0;
+            var holeD = new List<float>(); var solidD = new List<float>();
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    int p = y * w + x;
+                    void Put(int panel, float r, float g, float b) { int q = (y * W4 + panel * w + x) * 3; frame[q] = r; frame[q + 1] = g; frame[q + 2] = b; }
+                    Put(0, rgb[p * 3], rgb[p * 3 + 1], rgb[p * 3 + 2]);
+                    float gm = LogGrey(mapAt[p], lo, hi); Put(1, gm, gm, gm);
+                    bool hole = T[p] > 0.5f;
+                    float gr = LogGrey(rend[p], lo, hi);
+                    if (hole) Put(2, 1f, 0f, 0f); else Put(2, gr, gr, gr);
+                    if (hole) { holes++; if (mapAt[p] > 0f) { holesMapped++; holeD.Add(mapAt[p]); } continue; }
+                    if (mapAt[p] <= 0f || rend[p] <= 0f) continue;
+                    opaque++; solidD.Add(mapAt[p]);
+                    float rr = rend[p] / mapAt[p];
+                    if (rr < 0.85f) { inFront++; Put(3, 1f, 0.15f, 0.1f); }
+                    else if (rr > 1.15f) { behind++; Put(3, 0.2f, 0.4f, 1f); }
+                    else { agree++; Put(3, 0.2f, 0.85f, 0.3f); }
+                }
+            holeD.Sort(); solidD.Sort();
+            static float Med(List<float> l) => l.Count == 0 ? float.NaN : l[l.Count / 2];
+            string name = System.IO.Path.GetFileNameWithoutExtension(views[i].ImageName);
+            Console.WriteLine(string.Format(I, "[DepthDump] {0}: holes {1:P1} of px ({2:P0} of them mapped, map depth median {3:G3}); opaque mapped px: render in front of 0.85 x map {4:P1}, " +
+                "within 15% {5:P1}, behind {6:P1}; map depth median at opaque px {7:G3}, map p99 {8:G3}",
+                name, holes / (double)(w * h), holes > 0 ? holesMapped / (double)holes : 0, Med(holeD), opaque > 0 ? inFront / (double)opaque : 0,
+                opaque > 0 ? agree / (double)opaque : 0, opaque > 0 ? behind / (double)opaque : 0, Med(solidD), solidD.Count > 0 ? solidD[(int)(solidD.Count * 0.99)] : float.NaN));
+            await StashRgbAsync($"depth-{name}", frame, W4, h);
+            await Task.Delay(1500);   // the harness polls every 500 ms
+        }
+    }
+
     async Task StashRgbAsync(string key, float[] rgb, int w, int h)
     {
         try

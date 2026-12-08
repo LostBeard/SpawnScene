@@ -135,6 +135,27 @@ public partial class Studio
                 return false;
             }
 
+            // Agreement (&freespaceagree): an all-ones agreement map changes nothing, an all-zeros one removes the push.
+            using (var agreeOnes = accel.Allocate1D<float>(Enumerable.Repeat(1f, cam.Width * cam.Height).ToArray()))
+            using (var agreeZeros = accel.Allocate1D<float>(new float[cam.Width * cam.Height]))
+            {
+                trainer.FreeSpaceAgree = true;
+                trainer.SetDepthTarget(mapBuf, 0, cam.Width, cam.Height, 1f, agreeOnes);
+                var agOn = await OpacityGradsAsync(0.15f);
+                trainer.SetDepthTarget(mapBuf, 0, cam.Width, cam.Height, 1f, agreeZeros);
+                var agOff = await OpacityGradsAsync(0.15f);
+                trainer.FreeSpaceAgree = false;
+                trainer.SetDepthTarget(mapBuf, 0, cam.Width, cam.Height, 1f);
+                Console.WriteLine($"[TrainerGate] free space agreement: corroborated everywhere faint {agOn[floater]:G4} opaque {agOn[opaqueFloater]:G4} " +
+                    $"(uncut {g[floater]:G4} / {g[opaqueFloater]:G4}); corroborated nowhere faint {agOff[floater]:G3} opaque {agOff[opaqueFloater]:G3}");
+                if (!same(agOn[floater], g[floater]) || !same(agOn[opaqueFloater], g[opaqueFloater])
+                    || MathF.Abs(agOff[floater]) > 0.02f * gMax || MathF.Abs(agOff[opaqueFloater]) > 0.02f * gMax)
+                {
+                    Console.WriteLine("[TrainerGate] FAIL: free space agreement");
+                    return false;
+                }
+            }
+
             // It trains: opacity alone, 100 steps.
             trainer.FreeSpaceMargin = 0.15f;
             trainer.FreeSpaceWeight = lambda;

@@ -223,6 +223,8 @@ public partial class Studio
     /// <summary><c>&amp;freespacefar=K</c>: free space only where the photo's depth is within K x the camera-rig radius (0 = everywhere).
     /// 2026-12-08: Bigsur360Stills trained 7K had black blotches along the far horizon that &amp;freespace=0 removed.</summary>
     public static float FreeSpaceFarOption { get; set; }
+    /// <summary><c>&amp;freespaceagree=1</c>: free space only where another view corroborates the photo's map (DepthFusionInit agreement maps).</summary>
+    public static bool FreeSpaceAgreeOption { get; set; }
     /// <summary><c>&amp;freespacecover=1</c>: SplatTrainerGpu.FreeSpaceCover (push scaled by the opacity behind).</summary>
     public static bool FreeSpaceCover { get; set; } = true;
     /// <summary>The URL set <c>&amp;freespace</c>: it wins over the project's Floater cleanup setting (harness A/Bs).</summary>
@@ -848,6 +850,11 @@ public partial class Studio
             _trainer.FreeSpaceRadius = FreeSpaceRadius;
             _trainer.FreeSpaceCover = FreeSpaceCover;
             _trainer.FreeSpaceFarDepth = FreeSpaceFarOption > 0f ? FreeSpaceFarOption * rigRadius : 0f;
+            _trainer.FreeSpaceAgree = FreeSpaceAgreeOption;
+            if (FreeSpaceOption > 0f && FreeSpaceAgreeOption)
+                Console.WriteLine(depthTargets?.Agree != null
+                    ? $"[Train] free space: only where another view corroborates the map (within {DepthFusionInit.AgreementRelTol:P0})"
+                    : "[Train] free space: agreement map MISSING - free space everywhere (as default)");
             if (FreeSpaceOption > 0f && FreeSpaceFarOption > 0f)
                 Console.WriteLine($"[Train] free space far cut: off past {FreeSpaceFarOption:G3} x rig radius {rigRadius:G4} = {FreeSpaceFarOption * rigRadius:G4}");
             if (FreeSpaceOption <= 0f) Console.WriteLine("[Train] free space: off (Floater cleanup Off, or &freespace=0)");

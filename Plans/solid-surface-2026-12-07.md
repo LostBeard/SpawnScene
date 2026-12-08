@@ -135,3 +135,13 @@ Measuring next: hamamni untrained (generate=0) at its seat views, and Bigsur360S
   space keeps only what every view puts behind its own depth). Needs a depth-map dump at a training view facing seat-4.
 - Product meaning now: "Floater cleanup" (free space) is a per-project setting; for this all-round outdoor capture Off is clearly
   better, for TJ's indoor scenes On was asked for (10-13). Measure on more 360 captures before changing any default.
+- **Depth dump** (`&depthdump=12`, new; _shots/dataset/Bigsur360Stills__bones-bDD__depth-*.png): the horizon goes black in the
+  TRAINING photos too (h180 35% / 16% of pixels, h090 7% / 4%). DAv3's scaled map is compressed: the sea horizon is the farthest band
+  at ~3-5 units (rig radius 0.92), the overcast sky NEARER than the horizon. At 3-5 rig radii no placement of the horizon fits every
+  360 view, free space forbids anything nearer, and the band empties. (Hence the far cut never triggered.)
+- **`&freespaceagree=1`** (new; free space only where DepthFusionInit's agreement map corroborates the map, 15%; TrainerGate "free
+  space agreement": all-ones map = uncut gradient, all-zeros = 0): Bigsur training holes 35 -> 14%, 16 -> 1.7%, h090 -> 0%; loss
+  0.047 -> 0.023 (off 0.011); seat empty 3.7 -> 1.3%; by eye seat-6 clean, seat-3/4/5 blotches smaller but present (some wrong
+  horizon depth is "corroborated" - neighbouring views compress it alike). hamamni: same as default by eye. Kitchen held out 31.68 /
+  0.9282 (default 31.56 / 0.9281). Next: TJ's Bathroom (the floater case free space was made for) default vs agree; a tighter
+  agreement tolerance on Bigsur.

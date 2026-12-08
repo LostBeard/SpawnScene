@@ -259,6 +259,11 @@ public partial class Studio : IAsyncDisposable
                     System.Globalization.CultureInfo.InvariantCulture, out var ar) ? Math.Max(1f, ar) : 4f);
         }
         if (query.TryGetValue("solidgeom", out var solidGQ)) SolidSurfaceOpacityOnlyOption = solidGQ is "0" or "false";
+        if (query.TryGetValue("freespaceagree", out var fsAgreeQ) && fsAgreeQ is "1" or "true")
+        {
+            FreeSpaceAgreeOption = true;
+            DepthFusionInit.KeepAgreementMaps = true;
+        }
         if (query.TryGetValue("solidagree", out var solidAQ) && solidAQ is "1" or "true")
         {
             SolidSurfaceAgreeOption = true;

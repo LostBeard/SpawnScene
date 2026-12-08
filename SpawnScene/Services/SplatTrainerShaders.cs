@@ -1809,7 +1809,7 @@ struct FreeCfg {
     g : vec4<f32>,   // x = 1 - margin, y = weight per pixel, z = 1: cover mode (the weight is written negative), w = far cut (world; 0 = none)
     h : vec4<f32>,   // x = 1 + solid margin, y = solid-surface weight per pixel, z/w = detail gate lo/hi (w <= z: no gate)
     e : vec4<f32>,   // x = depth-edge guard radius (map px; 0 = off), y = max/min depth ratio above which the solid push is off, z = 1: agreement map, w = 1: opacity only
-    n : vec4<u32>,   // x = viewport width, y = viewport height, z = map offset (floats)
+    n : vec4<u32>,   // x = viewport width, y = viewport height, z = map offset (floats), w = 1: free space only where the agreement map corroborates
 };
 @group(0) @binding(0) var<storage, read> depth_maps : array<f32>;
 @group(0) @binding(1) var<storage, read_write> free_px : array<f32>;   // 4 per pixel (SplatTrainerShaders backward //FREE:)
@@ -1871,6 +1871,13 @@ fn free_space_prep(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_
         // along the horizon, free space off removed them and cut the photometric loss 4x).
         if (m > 0.0 && (cfg.g.w <= 0.0 || m * cfg.f.x <= cfg.g.w)) { thr = 1.0 / (cfg.g.x * m * cfg.f.x); }
         if (m > 0.0) { far = 1.0 / (cfg.h.x * mm * cfg.f.x); }
+        // Agreement (&freespaceagree): trust the map for free space only where another view corroborates it (DepthFusionInit
+        // agreement). Bigsur360 2026-12-08: DAv3 put the sea horizon at ~3-5 rig radii (the sky nearer still); no placement there
+        // fits every 360 view, free space forbade anything nearer, and the band went black in the training photos themselves.
+        if (thr > 0.0 && cfg.n.w == 1u) {
+            let aq = cfg.n.z + u32(clamp(my, 0, i32(cfg.f.z) - 1) * i32(cfg.f.y) + clamp(mx, 0, i32(cfg.f.y) - 1));
+            if (agree_maps[aq] < 0.5) { thr = 0.0; }
+        }
     }
     free_px[p * 4u] = thr;
     free_px[p * 4u + 1u] = select(0.0, select(cfg.g.y, -cfg.g.y, cfg.g.z > 0.5), thr > 0.0);

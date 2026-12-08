@@ -74,6 +74,10 @@ public sealed partial class SplatTrainerGpu
     /// </summary>
     public float FreeSpaceFarDepth { get; set; }
 
+    /// <summary>Free space only where the depth target's agreement map corroborates the map (&amp;freespaceagree; needs the
+    /// agreement maps passed to <see cref="SetDepthTarget"/> - without them free space is unchanged and Studio warns).</summary>
+    public bool FreeSpaceAgree { get; set; }
+
     /// <summary>
     /// Cover mode: scale each pixel's term by the opacity BEHIND the splats in front of the photo's surface
     /// (B = 1 - T_final / T_f). Floaters in front of something solid get the whole push; splats with nothing behind them
@@ -123,7 +127,7 @@ public sealed partial class SplatTrainerGpu
             SolidSurfaceDetail.Lo, SolidSurfaceDetail.Hi,
             Math.Clamp(SolidSurfaceEdge.Radius, 0, 16), Math.Max(1f, SolidSurfaceEdge.Ratio), SolidSurfaceAgree && _depthAgree != null ? 1f : 0f, SolidSurfaceOpacityOnly ? 1f : 0f,
         };
-        var nu = new uint[] { (uint)_width, (uint)_height, mapped ? (uint)_depthMapOffset : 0u, 0u };
+        var nu = new uint[] { (uint)_width, (uint)_height, mapped ? (uint)_depthMapOffset : 0u, mapped && FreeSpaceAgree && _depthAgree != null ? 1u : 0u };
         var bytes = new byte[80];
         Buffer.BlockCopy(f, 0, bytes, 0, 64);
         Buffer.BlockCopy(nu, 0, bytes, 64, 16);

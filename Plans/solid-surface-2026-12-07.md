@@ -116,3 +116,11 @@ covered seat-7 is unchanged. Confirms the coverage reading; a black hole is not 
 trained hamamni and is not evidence for the coverage conclusion. It raises the opposite question too: if the untrained depth init is
 coherent, training may be what breaks few-view regions (photometric fitting from 1-2 views pulls the init's geometry into splinters).
 Measuring next: hamamni untrained (generate=0) at its seat views, and Bigsur360Stills trained 7K at its seat views.
+
+**Measured after the correction (12-08):**
+- hamamni at 1 iteration (the depth-fused start): seat-1/2/3 are mostly EMPTY (the init seeds only where two views' depths agree);
+  seat-0/7 blurry walls. Training does not break a coherent start - it fills headings that had nothing with hair from 1-2 photos.
+- **Bigsur360Stills trained 7K (default, all-round 360, 8-12 photos per heading), turning around at photo 1's seat: reads as a real
+  place every way** - cliffs, cypress trees, surf, rocks, no hair (_shots/bones1207/bigsur_trained_seat_all.png). The coverage
+  conclusion stands on a fair comparison. Its defect: black blotches along the far horizon over the sea (seat-3..6; seat empty 3.7%).
+  Candidate: free space (default) carving past DAv3's finite depth for distant sea / sky. Next: `&freespace=0` A/B by eye.

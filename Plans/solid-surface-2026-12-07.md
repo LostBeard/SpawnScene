@@ -85,3 +85,24 @@ Judged at hamamni's seat views (turning around at photo 1's position), by eye fi
 Next measured: a depth prior where the photos cannot fix depth - `&depthloss=1` (DAv3 depth, decays 100x by the end, parked
 "neutral" in October on held-out photos that sit beside training photos) and constant (`&depthlossend=1`, new). Product side:
 the per-heading photo count already exists - surfacing "nothing photographed this way" turns a void into capture guidance.
+
+**Depth prior measured (12-08):** `&depthloss=1` (decay) and constant (`&depthlossend=1`) on hamamni: by eye the seat-1/2 hair
+and the seat-3 void stay (constant: slightly fewer starburst streaks at seat-3); screen-thin weight 34/32% and 38/39% (default
+40/28%). A monocular depth prior does not give 1-2-photo regions a surface either.
+
+**Coverage, across scenes** (photos within 30 deg of each of 8 headings, turning around at the rig centre):
+
+| scene | 0 | 45 | 90 | 135 | 180 | 225 | 270 | 315 | turning around, by eye |
+|---|---|---|---|---|---|---|---|---|---|
+| hamamni-baths (55) | 10 | 1 | 2 | 1 | 0 | 0 | 3 | 10 | walls at 0/315, hair at 45/90, black at 135-225 |
+| Bathroom (33, TJ's) | 7 | 2 | 0 | 1 | 5 | 5 | 4 | 3 | voids / streaks where few look |
+| Bigsur360Stills (87, 360) | 12 | 11 | 11 | 9 | 8 | 12 | 12 | 12 | coherent at every heading (soft, no hair, no voids) |
+
+(Kitchen360 is an inward orbit around a table, so its rig-centre headings are not comparable.)
+
+**Conclusion:** at scene scale the defect TJ sees is set by how many photos look each way. Where 8+ photos look, the scene
+reads; where 0-2 look, every trainer change tried (solid surface, two opacities, Mip filter, needle regulariser, depth prior
+decaying or constant) leaves hair or voids. Scene-grade generation therefore needs all-round capture: a 360 capture gives it
+in one sweep, a phone photo set only if the user turns around. Product: (1) the featured scene sample should be a 360 capture;
+(2) after Generate, show the per-heading photo count ("nothing photographed this way") - it is already computed in Wander;
+(3) trainer work belongs where coverage exists (Bigsur's softness), not in 1-photo headings.

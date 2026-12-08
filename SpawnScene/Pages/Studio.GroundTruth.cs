@@ -35,7 +35,27 @@ public partial class Studio
         // The scene's units: the dataset's own (poses.par) when trained on them, else our SfM's - then the pose-vs-GT similarity
         // scale (ground truth = scale x ours) converts the rendered depth (2026-12-08: the dataset path runs our SfM by default).
         bool ownPoses = string.Equals(_multiViewService.LastPoseSource, "colmap", StringComparison.Ordinal);
-        float scale = ownPoses ? 1f : LastPoseVsGtScale;
+        // Measure the scale on the cameras this scene was TRAINED with (not the BA-stage set): ground truth = scale x ours.
+        float scale = ownPoses ? 1f : float.NaN;
+        if (!ownPoses && !string.IsNullOrEmpty(manifest.Poses))
+        {
+            try
+            {
+                var text = await _http.GetStringAsync($"datasets/{datasetName}/{manifest.Poses}");
+                var byName = WorldSpaceGeometry.ParseMiddleburyParams(text, manifest.Width, manifest.Height)
+                    .ToDictionary(e => e.filename, e => e.camera, StringComparer.OrdinalIgnoreCase);
+                var est = new List<CameraParams?>(); var gtc = new List<CameraParams?>();
+                foreach (var v in scene.TrainingViews)
+                    if (byName.TryGetValue(System.IO.Path.GetFileName(v.ImageName), out var g)) { est.Add(v.Camera); gtc.Add(g); }
+                if (WorldSpaceGeometry.TryMeasureCameraSetAccuracy(est.ToArray(), gtc.ToArray(), out var acc, out _, out _))
+                {
+                    scale = acc.Scale;
+                    Console.WriteLine($"[GT] scene cameras vs poses.par: {acc.Compared} cams, scale {acc.Scale:G5} (BA-stage pose-vs-GT said {LastPoseVsGtScale:G5}), " +
+                        $"position RMS {(acc.Spread > 0 ? acc.PositionRms / acc.Spread : float.NaN):P2} of spread, forward median {acc.MedianForwardDeg:F2} deg");
+                }
+            }
+            catch (Exception ex) { Console.WriteLine($"[GT] could not align the scene's cameras to poses.par: {ex.Message}"); }
+        }
         if (!(scale > 0f)) { Console.WriteLine("[GT] our SfM's scene with no pose-vs-GT alignment - depth cannot be compared; not scored"); return; }
         Console.WriteLine(ownPoses ? "[GT] scene trained on the dataset's poses (units = meters)"
             : $"[GT] scene from our SfM ({_multiViewService.LastPoseSource}): rendered depth x {scale:G5} (pose-vs-GT similarity scale) to meters; "

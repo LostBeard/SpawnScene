@@ -32,6 +32,14 @@ public partial class Studio
         if (box == null) return;
         var (w, h) = _trainer.Size;
         int gw = manifest.Width, gh = manifest.Height;
+        // The scene's units: the dataset's own (poses.par) when trained on them, else our SfM's - then the pose-vs-GT similarity
+        // scale (ground truth = scale x ours) converts the rendered depth (2026-12-08: the dataset path runs our SfM by default).
+        bool ownPoses = string.Equals(_multiViewService.LastPoseSource, "colmap", StringComparison.Ordinal);
+        float scale = ownPoses ? 1f : LastPoseVsGtScale;
+        if (!(scale > 0f)) { Console.WriteLine("[GT] our SfM's scene with no pose-vs-GT alignment - depth cannot be compared; not scored"); return; }
+        Console.WriteLine(ownPoses ? "[GT] scene trained on the dataset's poses (units = meters)"
+            : $"[GT] scene from our SfM ({_multiViewService.LastPoseSource}): rendered depth x {scale:G5} (pose-vs-GT similarity scale) to meters; "
+              + "held-out views render at OUR pose for that photo, so its pose error is part of the score");
         _trainer.EnableDepthRender();
         var I = System.Globalization.CultureInfo.InvariantCulture;
         long tPx = 0, tHole = 0, tFront = 0, tBehind = 0, tGood = 0, tSee = 0;
@@ -71,7 +79,7 @@ public partial class Studio
                     if (T[p] > 0.05f) see++;
                     if (T[p] > 0.5f) { hole++; cls[p] = 4; continue; }
                     float a = 1f - T[p];
-                    float zr = invz[p] > 0f ? a / invz[p] : 0f;
+                    float zr = invz[p] > 0f ? a / invz[p] * scale : 0f;
                     if (!(zr > 0f)) { hole++; cls[p] = 4; continue; }
                     float r = zr / zt;
                     rel.Add(MathF.Abs(r - 1f));
@@ -107,7 +115,7 @@ public partial class Studio
                         int gx = Math.Min(gw - 1, (int)((x + 0.5f) * gw / w)), gy = Math.Min(gh - 1, (int)((y + 0.5f) * gh / h));
                         float gt1 = G(z[gy * gw + gx]); Put(1, gt1, gt1, gt1);
                         float a = 1f - T[p];
-                        float rr = T[p] <= 0.5f && invz[p] > 0f ? G(a / invz[p]) : 0f; Put(2, rr, rr, rr);
+                        float rr = T[p] <= 0.5f && invz[p] > 0f ? G(a / invz[p] * scale) : 0f; Put(2, rr, rr, rr);
                         switch (cls[p])
                         {
                             case 1: Put(3, 0.2f, 0.85f, 0.3f); break;

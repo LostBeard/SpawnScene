@@ -636,9 +636,16 @@ public partial class Studio
     /// Log estimated-vs-COLMAP camera accuracy after the best similarity alignment. Pair by
     /// image index. Does not change any camera.
     /// </summary>
+    /// <summary>
+    /// The last pose-vs-GT similarity scale (ground truth = scale x ours, Umeyama on positions), NaN when none was measured. The
+    /// ground-truth depth scorer (Studio.GroundTruth) needs it: with our own SfM the scene is in our units, not the dataset's.
+    /// </summary>
+    static float LastPoseVsGtScale = float.NaN;
+
     static void ReportPoseAccuracyVsGroundTruth(
         CameraParams?[] estimated, IReadOnlyList<CameraParams> groundTruth)
     {
+        LastPoseVsGtScale = float.NaN;
         var gt = new CameraParams?[groundTruth.Count];
         for (int i = 0; i < groundTruth.Count; i++) gt[i] = groundTruth[i];
         if (!WorldSpaceGeometry.TryMeasureCameraSetAccuracy(
@@ -649,6 +656,7 @@ public partial class Studio
             return;
         }
 
+        LastPoseVsGtScale = acc.Scale;
         Console.WriteLine(
             $"[Dataset] pose-vs-GT ({acc.Compared} cams, source aligned to COLMAP): " +
             $"scale {acc.Scale:F4}, position RMS {acc.PositionRms:F4} on spread {acc.Spread:F4} " +

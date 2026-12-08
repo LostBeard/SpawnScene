@@ -42,6 +42,9 @@ FX = (W / 2) / math.tan(FOV_X / 2)
 FY = FX                       # square pixels; Hypersim's vertical fov follows the aspect
 CX, CY = W / 2, H / 2         # COLMAP convention (pixel centres at +0.5), as colmap_to_dataset.py writes
 GAMMA = 2.2
+# NYU40 labels (Hypersim's semantic.hdf5) whose depth is NOT what the photo shows: the depth stops at the glass / mirror while the
+# pixel shows the garden behind or a reflection. Scored as "no ground truth" (depth 0) when the semantic map was downloaded.
+NO_TRUTH_LABELS = (9, 19)   # window, mirror
 
 
 def h5(path):
@@ -168,6 +171,7 @@ def main():
     per_frame = max(1, args.points // len(frames))
     rng = np.random.default_rng(1208)
     pts = []
+    masked_px, sem_frames = 0, 0
     for k, (name, cp, dp, R, t) in enumerate(frames):
         c = h5(cp).astype(np.float32)
         c = np.where(np.isfinite(c), c, 0.0)
@@ -175,6 +179,12 @@ def main():
         rgb8 = (img * 255 + 0.5).astype(np.uint8)
         Image.fromarray(rgb8).save(os.path.join(out, "images", name + ".png"))
         z = planar_from_distance(h5(dp))
+        sp = dp.replace(".depth_meters.hdf5", ".semantic.hdf5")
+        if os.path.isfile(sp):
+            sem = h5(sp)
+            masked = np.isin(sem, NO_TRUTH_LABELS)
+            z = np.where(masked, 0.0, z).astype(np.float32)
+            masked_px += int(masked.sum()); sem_frames += 1
         z.astype("<f2").tofile(os.path.join(out, "depth", name + ".f16"))
         vs = rng.integers(0, H, per_frame * 3)
         us = rng.integers(0, W, per_frame * 3)
@@ -187,6 +197,8 @@ def main():
         if k % 100 == 0:
             print(f"  {k}/{len(frames)} frames written")
     pts = np.concatenate(pts)
+    print(f"windows / mirrors: {sem_frames} of {len(frames)} frames had a semantic map; "
+          f"{masked_px / max(1, sem_frames * W * H):.1%} of their pixels marked 'no ground truth'")
 
     ds = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "SpawnScene", "wwwroot", "datasets", args.name))
     os.makedirs(ds, exist_ok=True)

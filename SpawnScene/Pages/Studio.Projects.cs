@@ -1494,6 +1494,8 @@ public partial class Studio
                 generateIters = _activeProject.Settings.TrainIterations;
             }
             _activeProject.Settings.TrainIterations = generateIters;
+            // &fillsetting=1 (harness): the project's Fill unseen directions On, as the UI's On button sets it (as the project autotest).
+            if (AutotestFillSetting) _activeProject.Settings.FillUnseen = true;
             var tg = DateTime.UtcNow;
             await GenerateMultiViewScene();
             var liveScene = _sceneManager.ActiveScene;

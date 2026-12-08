@@ -106,3 +106,7 @@ decaying or constant) leaves hair or voids. Scene-grade generation therefore nee
 in one sweep, a phone photo set only if the user turns around. Product: (1) the featured scene sample should be a 360 capture;
 (2) after Generate, show the per-heading photo count ("nothing photographed this way") - it is already computed in Wander;
 (3) trainer work belongs where coverage exists (Bigsur's softness), not in 1-photo headings.
+
+**View support measured (12-08):** `&minviews=3` / `4` (existing; remove splats in frame of fewer than N photos) on hamamni: seat-2
+and seat-3 turn mostly black (seat empty 17% -> 34% / 38%), seat-1's hair stays (its splats sit at the edge of 3+ frames), the
+covered seat-7 is unchanged. Confirms the coverage reading; a black hole is not better than hair. Not a fix.

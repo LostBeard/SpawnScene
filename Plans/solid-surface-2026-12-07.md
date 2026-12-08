@@ -96,7 +96,7 @@ and the seat-3 void stay (constant: slightly fewer starburst streaks at seat-3);
 |---|---|---|---|---|---|---|---|---|---|
 | hamamni-baths (55) | 10 | 1 | 2 | 1 | 0 | 0 | 3 | 10 | walls at 0/315, hair at 45/90, black at 135-225 |
 | Bathroom (33, TJ's) | 7 | 2 | 0 | 1 | 5 | 5 | 4 | 3 | voids / streaks where few look |
-| Bigsur360Stills (87, 360) | 12 | 11 | 11 | 9 | 8 | 12 | 12 | 12 | coherent at every heading (soft, no hair, no voids) |
+| Bigsur360Stills (87, 360) | 12 | 11 | 11 | 9 | 8 | 12 | 12 | 12 | coherent at every heading (soft, no hair, no voids) - **UNTRAINED (see correction)** |
 
 (Kitchen360 is an inward orbit around a table, so its rig-centre headings are not comparable.)
 
@@ -110,3 +110,9 @@ in one sweep, a phone photo set only if the user turns around. Product: (1) the 
 **View support measured (12-08):** `&minviews=3` / `4` (existing; remove splats in frame of fewer than N photos) on hamamni: seat-2
 and seat-3 turn mostly black (seat empty 17% -> 34% / 38%), seat-1's hair stays (its splats sit at the edge of 3+ frames), the
 covered seat-7 is unchanged. Confirms the coverage reading; a black hole is not better than hair. Not a fix.
+
+**CORRECTION (12-08, Bones):** the Bigsur360Stills images in the coverage table came from bones-up551p360, a project autotest with
+`train=0`: the saved scene says "trained 0 iters" - the depth-fused START, never trained. So that row compares an untrained init with
+trained hamamni and is not evidence for the coverage conclusion. It raises the opposite question too: if the untrained depth init is
+coherent, training may be what breaks few-view regions (photometric fitting from 1-2 views pulls the init's geometry into splinters).
+Measuring next: hamamni untrained (generate=0) at its seat views, and Bigsur360Stills trained 7K at its seat views.

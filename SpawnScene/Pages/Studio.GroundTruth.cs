@@ -62,10 +62,18 @@ public partial class Studio
               + "held-out views render at OUR pose for that photo, so its pose error is part of the score");
         _trainer.EnableDepthRender();
         var I = System.Globalization.CultureInfo.InvariantCulture;
+        // Held out (every one, frames stashed) and a sample of SUPERVISED views: a factor that shows on views the trainer fitted
+        // directly is in the readout or the scale, not the reconstruction (2026-12-08: hy3D read a uniform ~1.3x "behind").
+        var held = scene.TrainingViews.Where(v => !v.UsedForSupervision).ToList();
+        var sup = scene.TrainingViews.Where(v => v.UsedForSupervision).Where((v, k) => k % 10 == 0).ToList();
+        int stashed = 0;
+        foreach (var (label, set, stash) in new[] { ("HELD OUT", held, true), ("SUPERVISED (every 10th)", sup, false) })
+        {
         long tPx = 0, tHole = 0, tFront = 0, tBehind = 0, tGood = 0, tSee = 0;
         var relAll = new List<float>();
-        int views = 0, stashed = 0;
-        foreach (var tv in scene.TrainingViews.Where(v => !v.UsedForSupervision))
+        var ratioAll = new List<float>();
+        int views = 0;
+        foreach (var tv in set)
         {
             string stem = System.IO.Path.GetFileNameWithoutExtension(tv.ImageName);
             float[] z;
@@ -103,6 +111,7 @@ public partial class Studio
                     if (!(zr > 0f)) { hole++; cls[p] = 4; continue; }
                     float r = zr / zt;
                     rel.Add(MathF.Abs(r - 1f));
+                    if ((p & 15) == 0) ratioAll.Add(r);
                     if (r < 0.9f) { front++; cls[p] = 2; }
                     else if (r > 1.1f) { behind++; cls[p] = 3; }
                     else { good++; cls[p] = 1; }
@@ -117,7 +126,7 @@ public partial class Studio
             views++;
 
             // A few frames to look at: render | true depth | rendered depth | class (green within 10%, red in front, blue behind, white hole).
-            if (stashed < 4)
+            if (stash && stashed < 4)
             {
                 stashed++;
                 var lz = new List<float>();
@@ -148,10 +157,13 @@ public partial class Studio
                 await Task.Delay(1500);   // the harness polls every 500 ms
             }
         }
-        if (tPx == 0) { Console.WriteLine("[GT] no held-out view had ground-truth depth - nothing scored"); return; }
-        relAll.Sort();
-        Console.WriteLine(string.Format(I, "[GT] HELD OUT {0} views: depth within 10% {1:P1}, in front {2:P1}, behind {3:P1}, holes {4:P1}; " +
-            "see-through {5:P1}; |depth error| median {6:P1}", views, tGood / (double)tPx,
-            tFront / (double)tPx, tBehind / (double)tPx, tHole / (double)tPx, tSee / (double)tPx, relAll.Count > 0 ? relAll[relAll.Count / 2] : float.NaN));
+        if (tPx == 0) { Console.WriteLine($"[GT] {label}: no view had ground-truth depth - nothing scored"); continue; }
+        relAll.Sort(); ratioAll.Sort();
+        Console.WriteLine(string.Format(I, "[GT] {0} {1} views: depth within 10% {2:P1}, in front {3:P1}, behind {4:P1}, holes {5:P1}; " +
+            "see-through {6:P1}; |depth error| median {7:P1}; rendered / true depth p10 {8:F3} p50 {9:F3} p90 {10:F3}", label, views, tGood / (double)tPx,
+            tFront / (double)tPx, tBehind / (double)tPx, tHole / (double)tPx, tSee / (double)tPx, relAll.Count > 0 ? relAll[relAll.Count / 2] : float.NaN,
+            ratioAll.Count > 0 ? ratioAll[ratioAll.Count / 10] : float.NaN, ratioAll.Count > 0 ? ratioAll[ratioAll.Count / 2] : float.NaN,
+            ratioAll.Count > 0 ? ratioAll[ratioAll.Count * 9 / 10] : float.NaN));
+        }
     }
 }

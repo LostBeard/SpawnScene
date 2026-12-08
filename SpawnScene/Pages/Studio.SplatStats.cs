@@ -98,5 +98,62 @@ public partial class Studio
                 $"bright-opaque {idx.Count(i => lum[i] > 0.9f && opac[i] > 0.3f):N0}");
         }
         Console.WriteLine("[Stats] radial (spreads from the camera centroid) " + string.Join(" | ", shells));
+
+        // NEEDLES along the line of sight (TJ 2026-12-07: the pine cone's room "a splatter painting", walls that are not walls).
+        // In an orbit capture the room behind the subject is seen from roughly one direction - from the rig, outward - so a
+        // splat there can stretch along that ray at no photometric cost and turns into a streak from anywhere else. Per shell:
+        // the share of visible splats (opacity > 0.1) that are elongated (largest / smallest axis > 4) with the long axis within
+        // 25 degrees of the radial direction from the camera centroid.
+        var needleShells = new List<string>();
+        for (int e = 0; e + 1 < edges.Length; e++)
+        {
+            int visible = 0, needles = 0;
+            for (int i = 0; i < n; i++)
+            {
+                if (opac[i] <= 0.1f) continue;
+                int o = i * SplatFormat.Floats;
+                var pos = new Vector3(rows[o], rows[o + 1], rows[o + 2]);
+                var rel = pos - mean;
+                float r = rel.Length() / spread;
+                if (r < edges[e] || r >= edges[e + 1] || rel.LengthSquared() < 1e-20f) continue;
+                visible++;
+                if (aniso[i] <= 4f) continue;
+                float sx = rows[o + 6], sy = rows[o + 7], sz = rows[o + 8];
+                var local = sx >= sy && sx >= sz ? Vector3.UnitX : sy >= sz ? Vector3.UnitY : Vector3.UnitZ;
+                var q = new Quaternion(rows[o + SplatFormat.OffQuat], rows[o + SplatFormat.OffQuat + 1],
+                    rows[o + SplatFormat.OffQuat + 2], rows[o + SplatFormat.OffQuat + 3]);
+                if (q.LengthSquared() < 1e-12f) continue;
+                var axis = Vector3.Transform(local, Quaternion.Normalize(q));
+                if (MathF.Abs(Vector3.Dot(Vector3.Normalize(axis), Vector3.Normalize(rel))) > MathF.Cos(25f * MathF.PI / 180f)) needles++;
+            }
+            string range = $"{edges[e]:G}-{(float.IsInfinity(edges[e + 1]) ? "inf" : edges[e + 1].ToString("G"))}";
+            needleShells.Add(visible == 0 ? $"{range}: -" : $"{range}: {needles / (float)visible:P1} of {visible:N0}");
+        }
+        Console.WriteLine("[Stats] needles along the radial line of sight (aniso > 4, long axis within 25 deg) " + string.Join(" | ", needleShells));
+
+        // SHAPE (2026-12-07, hamamni-baths "splinter streaks"): largest / smallest cannot tell a flat disc (a proper surface patch:
+        // two long axes, one short) from a NEEDLE (one long axis, two short) - and only the needle shows as a streak from the
+        // side. Per shell, of the visible splats: needles (largest / middle > 4) and discs (middle / smallest > 4, largest /
+        // middle < 2).
+        var shapeShells = new List<string>();
+        for (int e = 0; e + 1 < edges.Length; e++)
+        {
+            int visible = 0, needle = 0, disc = 0;
+            for (int i = 0; i < n; i++)
+            {
+                if (opac[i] <= 0.1f) continue;
+                int o = i * SplatFormat.Floats;
+                float r = (new Vector3(rows[o], rows[o + 1], rows[o + 2]) - mean).Length() / spread;
+                if (r < edges[e] || r >= edges[e + 1]) continue;
+                visible++;
+                float a = rows[o + 6], b = rows[o + 7], c = rows[o + 8];
+                float hi = MathF.Max(a, MathF.Max(b, c)), lo = MathF.Min(a, MathF.Min(b, c)), mid = a + b + c - hi - lo;
+                if (hi > 4f * MathF.Max(mid, 1e-12f)) needle++;
+                else if (mid > 4f * MathF.Max(lo, 1e-12f) && hi < 2f * MathF.Max(mid, 1e-12f)) disc++;
+            }
+            string range = $"{edges[e]:G}-{(float.IsInfinity(edges[e + 1]) ? "inf" : edges[e + 1].ToString("G"))}";
+            shapeShells.Add(visible == 0 ? $"{range}: -" : $"{range}: needles {needle / (float)visible:P1} discs {disc / (float)visible:P1} of {visible:N0}");
+        }
+        Console.WriteLine("[Stats] shape (visible splats; needle = largest/middle > 4, disc = middle/smallest > 4 and largest/middle < 2) " + string.Join(" | ", shapeShells));
     }
 }

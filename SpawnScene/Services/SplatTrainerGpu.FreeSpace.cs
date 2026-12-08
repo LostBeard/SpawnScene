@@ -55,6 +55,13 @@ public sealed partial class SplatTrainerGpu
     /// </summary>
     public bool SolidSurfaceAgree { get; set; }
 
+    /// <summary>
+    /// The solid term reaches the opacity only, never position / scale / rotation (&amp;solidgeom=0). Kitchen 2026-12-07: with
+    /// two opacities the solid term still cost 29.41 dB (default 31.54) - the crops showed the window / wall geometry MOVED, and
+    /// the term's gradient also flowed into the geometry through the same dL/d alpha.
+    /// </summary>
+    public bool SolidSurfaceOpacityOnly { get; set; }
+
     /// <summary>The ray must be opaque by (1 + margin) x the photo's depth.</summary>
     public float SolidSurfaceMargin { get; set; } = 0.15f;
 
@@ -108,7 +115,7 @@ public sealed partial class SplatTrainerGpu
             1f - Math.Clamp(FreeSpaceMargin, 0f, 0.9f), FreeSpaceWeight / Math.Max(1, pixels), FreeSpaceCover ? 1f : 0f, 0f,
             1f + Math.Clamp(SolidSurfaceMargin, 0f, 4f), (SolidSurfaceAgree && _depthAgree == null ? 0f : SolidSurfaceWeight) / Math.Max(1, pixels),
             SolidSurfaceDetail.Lo, SolidSurfaceDetail.Hi,
-            Math.Clamp(SolidSurfaceEdge.Radius, 0, 16), Math.Max(1f, SolidSurfaceEdge.Ratio), SolidSurfaceAgree && _depthAgree != null ? 1f : 0f, 0f,
+            Math.Clamp(SolidSurfaceEdge.Radius, 0, 16), Math.Max(1f, SolidSurfaceEdge.Ratio), SolidSurfaceAgree && _depthAgree != null ? 1f : 0f, SolidSurfaceOpacityOnly ? 1f : 0f,
         };
         var nu = new uint[] { (uint)_width, (uint)_height, mapped ? (uint)_depthMapOffset : 0u, 0u };
         var bytes = new byte[80];

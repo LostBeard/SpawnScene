@@ -578,6 +578,38 @@ public partial class Studio
                 return false;
             }
 
+            // Opacity only (SolidSurfaceOpacityOnly, &solidgeom=0): at the colour minimum the solid term is the only gradient, so in
+            // normal mode the wall tiles get a geometry gradient from it (slots 4-8: centre and conic - the red check) and in
+            // opacity-only mode they must get none, with the opacity gradient unchanged.
+            async Task<(float[] Op, float[] Geom)> FullGradsAsync(bool opacityOnly)
+            {
+                trainer.SolidSurfaceOpacityOnly = opacityOnly;
+                trainer.SolidSurfaceWeight = lambda;
+                trainer.SolidSurfaceMargin = 0.15f;
+                await trainer.TrainStepAsync(buf, n0, cam, 0.5f, 20f, 0f, 0f, frozen, readLoss: true);
+                trainer.SolidSurfaceWeight = 0f;
+                trainer.SolidSurfaceOpacityOnly = false;
+                var gr = await trainer.ReadGradientsAsync(n0);
+                var o = new float[n0]; var ge = new float[n0];
+                for (int i = 0; i < n0; i++)
+                {
+                    o[i] = gr[i * SplatTrainerGpu.GradsPerSplat + 3];
+                    for (int k = 4; k < 9; k++) ge[i] += MathF.Abs(gr[i * SplatTrainerGpu.GradsPerSplat + k]);
+                }
+                return (o, ge);
+            }
+            var normal = await FullGradsAsync(false);
+            var opOnly = await FullGradsAsync(true);
+            float geomNormal = picks.Max(i => normal.Geom[i]), geomOnly = picks.Max(i => opOnly.Geom[i]);
+            bool opSame = picks.All(i => MathF.Abs(opOnly.Op[i] - normal.Op[i]) <= 0.02f * MathF.Abs(normal.Op[i]));
+            Console.WriteLine($"[TrainerGate] solid surface opacity only: opacity {string.Join(", ", picks.Select(i => $"{opOnly.Op[i]:G4}"))} " +
+                $"(normal {string.Join(", ", picks.Select(i => $"{normal.Op[i]:G4}"))}); geometry max |g| {geomOnly:G3} (normal {geomNormal:G3})");
+            if (!opSame || !(geomNormal > 0f) || !(geomOnly < 0.02f * geomNormal))
+            {
+                Console.WriteLine("[TrainerGate] FAIL: solid surface opacity only");
+                return false;
+            }
+
             // 2. An opaque sheet behind the threshold: it gets nothing, the wall's push is unchanged; then the band takes it in.
             int n1 = await LoadAsync(withBehind);
             var gb = await GradsAsync(n1, lambda, 0.15f);
@@ -617,6 +649,7 @@ public partial class Studio
             trainer.SolidSurfaceDetail = (0f, 0f);
             trainer.SolidSurfaceEdge = (0, 1f);
             trainer.SolidSurfaceAgree = false;
+            trainer.SolidSurfaceOpacityOnly = false;
             trainer.SetDepthTarget(null);
         }
     }

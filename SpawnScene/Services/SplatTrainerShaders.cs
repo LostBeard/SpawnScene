@@ -1277,13 +1277,14 @@ fn raster_backward(
 //FREE:             let free_first = free_front && free_tf < 0.0;
 //FREE:             free_tf = select(free_tf, t, free_first);
 //FREE:             free_b = select(free_b, select(1.0, clamp(1.0 - t_final / max(t, 1e-6), 0.0, 1.0), free_w < 0.0), free_first);
-//FREE:             let solid_in = solid_w > 0.0 && sb_z[s] > 0.0 && 1.0 / sb_z[s] >= solid_thr;
+//FREE:             let solid_in = solid_w != 0.0 && sb_z[s] > 0.0 && 1.0 / sb_z[s] >= solid_thr;
 //FREE:             solid_ts = select(solid_ts, t, solid_in && solid_ts < 0.0);
             t = clamp(t / max(1.0 - alpha, 1e-4), 0.0, 1e4);
             let w = alpha * t;
 
             contrib = vec4<f32>(w * dL.x, w * dL.y, w * dL.z, 0.0);
 
+            var op_extra = 0.0;   // an opacity-only gradient term (the //FREE: solid surface with &solidgeom=0)
             var dL_dalpha =
                 (p.colour.x - rec.x) * t * dL.x +
                 (p.colour.y - rec.y) * t * dL.y +
@@ -1294,7 +1295,9 @@ fn raster_backward(
             // &skymap: the learned sky behind the pixel is a per-pixel background (sky_dot = dot(sky, dL)).
             dL_dalpha = dL_dalpha - t_final / max(1.0 - alpha, 1e-4) * sky_term;
 //FREE:             dL_dalpha = dL_dalpha + select(0.0, abs(free_w) * free_b * free_tf / max(1.0 - alpha, 1e-4), free_front);
-//FREE:             dL_dalpha = dL_dalpha - select(0.0, solid_w * solid_ts / max(1.0 - alpha, 1e-4), solid_in);
+//FREE:             let solid_d = select(0.0, abs(solid_w) * solid_ts / max(1.0 - alpha, 1e-4), solid_in);
+//FREE:             dL_dalpha = dL_dalpha - select(solid_d, 0.0, solid_w < 0.0);
+//FREE:             op_extra = -select(0.0, solid_d, solid_w < 0.0);   // &solidgeom=0: the opacity only, never the geometry
 //DEPTH:             dL_dalpha = dL_dalpha + (sb_invz[s] - rec_inv) * t * dLd;
 //DEPTH:             contrib_d = w * dLd;
 
@@ -1302,7 +1305,7 @@ fn raster_backward(
             // Dropping this guard produces a phantom gradient that drives opacity
             // up without bound. select(), not a nested if - same WebGPU trap as above.
             let soft = raw_alpha < MAX_ALPHA;
-            contrib.w = select(0.0, g * dL_dalpha, soft);
+            contrib.w = select(0.0, g * (dL_dalpha + op_extra), soft);
 
             // Geometry, at the 2D level. The chain on to position, scale and
             // rotation is linear in these and depends only on the splat and the
@@ -1805,7 +1808,7 @@ struct FreeCfg {
     f : vec4<f32>,   // x = map scale (0 = no map), y = map width, z = map height, w = min radius (map px)
     g : vec4<f32>,   // x = 1 - margin, y = weight per pixel, z = 1: cover mode (the weight is written negative)
     h : vec4<f32>,   // x = 1 + solid margin, y = solid-surface weight per pixel, z/w = detail gate lo/hi (w <= z: no gate)
-    e : vec4<f32>,   // x = depth-edge guard radius (map px; 0 = off), y = max/min depth ratio above which the solid push is off, z = 1: agreement map
+    e : vec4<f32>,   // x = depth-edge guard radius (map px; 0 = off), y = max/min depth ratio above which the solid push is off, z = 1: agreement map, w = 1: opacity only
     n : vec4<u32>,   // x = viewport width, y = viewport height, z = map offset (floats)
 };
 @group(0) @binding(0) var<storage, read> depth_maps : array<f32>;
@@ -1901,7 +1904,7 @@ fn free_space_prep(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_
     if (sw > 0.0 && cfg.h.w > cfg.h.z) {
         sw = sw * (1.0 - smoothstep(cfg.h.z, cfg.h.w, detail_at(i32(p % cfg.n.x), i32(p / cfg.n.x))));
     }
-    free_px[p * 4u + 3u] = sw;
+    free_px[p * 4u + 3u] = select(sw, -sw, cfg.e.w > 0.5);   // negative: the solid term reaches the opacity only (&solidgeom=0)
 }
 ";
 

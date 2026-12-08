@@ -248,6 +248,7 @@ public partial class Studio : IAsyncDisposable
         if (query.TryGetValue("dualopacity", out var dualQ)) SplatTrainerGpu.DualOpacity = dualQ is "1" or "true";
         if (query.TryGetValue("appinit", out var appQ) && float.TryParse(appQ, System.Globalization.NumberStyles.Float,
                 System.Globalization.CultureInfo.InvariantCulture, out var appV)) SplatTrainerGpu.AppearanceOpacityInit = Math.Clamp(appV, 0.01f, 0.999f);
+        if (query.TryGetValue("solidgeom", out var solidGQ)) SolidSurfaceOpacityOnlyOption = solidGQ is "0" or "false";
         if (query.TryGetValue("solidagree", out var solidAQ) && solidAQ is "1" or "true")
         {
             SolidSurfaceAgreeOption = true;

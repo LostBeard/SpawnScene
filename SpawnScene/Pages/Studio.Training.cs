@@ -203,6 +203,8 @@ public partial class Studio
     /// cone's room: let it shape the geometry early and the photos refine it late.
     /// </summary>
     public static float SolidSurfaceEnd { get; set; } = 1f;
+    /// <summary><c>&amp;solidgeom=0</c>: SplatTrainerGpu.SolidSurfaceOpacityOnly - the solid term moves no geometry.</summary>
+    public static bool SolidSurfaceOpacityOnlyOption { get; set; }
     /// <summary><c>&amp;solidagree=1</c>: SplatTrainerGpu.SolidSurfaceAgree - push only where the views corroborate the map.</summary>
     public static bool SolidSurfaceAgreeOption { get; set; }
     /// <summary><c>&amp;solidedge=R,ratio</c>: SplatTrainerGpu.SolidSurfaceEdge - no push near depth edges of the map.</summary>
@@ -821,12 +823,14 @@ public partial class Studio
             _trainer.SolidSurfaceDetail = SolidSurfaceDetail;
             _trainer.SolidSurfaceEdge = SolidSurfaceEdge;
             _trainer.SolidSurfaceAgree = SolidSurfaceAgreeOption;
+            _trainer.SolidSurfaceOpacityOnly = SolidSurfaceOpacityOnlyOption;
             if (SolidSurfaceOption > 0f)
                 Console.WriteLine(depthTargets == null ? "[Train] solid surface: the generate kept no depth maps - off"
                     : !SplatTrainerGpu.FreeSpace ? "[Train] solid surface: the trainer could not build it - off"
                     : $"[Train] solid surface: weight {SolidSurfaceOption:G3}" + (SolidSurfaceEnd < 1f ? $" -> {SolidSurfaceOption * SolidSurfaceEnd:G3}" : "") +
                       $", opaque by {1f + SolidSurfaceMargin:P0} of the photo's depth, radius {FreeSpaceRadius}" +
                       (SolidSurfaceDetail.Hi > SolidSurfaceDetail.Lo ? $", off where the photo's detail > {SolidSurfaceDetail.Lo:G3}..{SolidSurfaceDetail.Hi:G3}" : "") +
+                      (SolidSurfaceOpacityOnlyOption ? ", opacity only (no geometry)" : "") +
                       (SolidSurfaceAgreeOption ? (depthTargets.Agree != null ? $", only where another view corroborates the map (within {DepthFusionInit.AgreementRelTol:P0})" : ", agreement map MISSING - no push") : "") +
                       (SolidSurfaceEdge.Radius > 0 ? $", off within {SolidSurfaceEdge.Radius} map px of a depth edge > x{SolidSurfaceEdge.Ratio:G3}" : ""));
             _trainer.FreeSpaceMargin = FreeSpaceMargin;

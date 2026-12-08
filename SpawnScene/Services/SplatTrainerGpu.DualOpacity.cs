@@ -173,6 +173,11 @@ var<workgroup> sh_conic  : array<vec3<f32>, 256>;
 var<workgroup> sh_opacity: array<f32, 256>;
 var<workgroup> sh_depth  : array<f32, 256>;
 var<workgroup> sh_index  : array<u32, 256>;
+// Walk 1 sums each key's contributions over the tile's 256 pixels (tree reduction, the backward's pattern) and adds ONCE per key
+// per tile: the first version added per pixel with a global CAS loop and ran Kitchen at 4.5 it/s instead of ~48 (2026-12-07).
+var<workgroup> red : array<f32, 256>;
+var<workgroup> any_flag : atomic<u32>;
+var<workgroup> any_plain : u32;
 
 @compute @workgroup_size(16, 16, 1)
 fn depth_opacity_grad(
@@ -197,7 +202,7 @@ fn depth_opacity_grad(
         solid_thr = free_px[o * 4u + 2u];
         solid_w = free_px[o * 4u + 3u];
     }
-    let any_term = inside && ((free_thr > 0.0 && free_w != 0.0) || solid_w > 0.0);
+    let any_term = inside && ((free_thr > 0.0 && free_w != 0.0) || solid_w != 0.0);
 
     var t_f = -1.0;      // T after the last splat in front of the photo's surface
     var t_s = -1.0;      // T after the last splat nearer than the far threshold
@@ -222,28 +227,61 @@ fn depth_opacity_grad(
                 sh_index[li] = idx;
             }
             workgroupBarrier();
-            if (!done) {
-                for (var k = 0u; k < batch; k = k + 1u) {
-                    let g = splat_weight(sh_conic[k], sh_centre[k], pixel);
-                    if (g <= 0.0) { continue; }
-                    let raw_alpha = sh_opacity[k] * g;
-                    let alpha = min(MAX_ALPHA, raw_alpha);
-                    if (alpha < MIN_ALPHA) { continue; }
-                    let test_t = t * (1.0 - alpha);
-                    if (test_t < MIN_T) { done = true; break; }
-                    let z = sh_depth[k];
-                    let front = free_thr > 0.0 && z > 0.0 && 1.0 / z > free_thr;
-                    let near_far = solid_w > 0.0 && z > 0.0 && 1.0 / z >= solid_thr;
-                    if (walk == 0u) {
-                        if (front) { t_f = test_t; }
-                        if (near_far) { t_s = test_t; }
-                    } else {
-                        var dl = 0.0;
-                        if (front && t_f > 0.0) { dl = dl + abs(free_w) * b * t_f / max(1.0 - alpha, 1e-4); }
-                        if (near_far && t_s > 0.0) { dl = dl - solid_w * t_s / max(1.0 - alpha, 1e-4); }
-                        if (dl != 0.0 && raw_alpha < MAX_ALPHA) { dgrad_add(sh_index[k], g * dl); }
+            if (walk == 0u) {
+                if (!done) {
+                    for (var k = 0u; k < batch; k = k + 1u) {
+                        let g = splat_weight(sh_conic[k], sh_centre[k], pixel);
+                        if (g <= 0.0) { continue; }
+                        let alpha = min(MAX_ALPHA, sh_opacity[k] * g);
+                        if (alpha < MIN_ALPHA) { continue; }
+                        let test_t = t * (1.0 - alpha);
+                        if (test_t < MIN_T) { done = true; break; }
+                        let z = sh_depth[k];
+                        if (free_thr > 0.0 && z > 0.0 && 1.0 / z > free_thr) { t_f = test_t; }
+                        if (solid_w != 0.0 && z > 0.0 && 1.0 / z >= solid_thr) { t_s = test_t; }
+                        t = test_t;
                     }
-                    t = test_t;
+                }
+            } else {
+                // Uniform loop over the batch (every thread reaches every barrier); a thread past its own stop adds 0.
+                for (var k = 0u; k < batch; k = k + 1u) {
+                    var c = 0.0;
+                    if (!done) {
+                        let g = splat_weight(sh_conic[k], sh_centre[k], pixel);
+                        let raw_alpha = sh_opacity[k] * g;
+                        let alpha = min(MAX_ALPHA, raw_alpha);
+                        let hit = g > 0.0 && alpha >= MIN_ALPHA;
+                        let test_t = t * (1.0 - alpha);
+                        if (hit && test_t < MIN_T) { done = true; }
+                        if (hit && !done) {
+                            let z = sh_depth[k];
+                            let front = free_thr > 0.0 && z > 0.0 && 1.0 / z > free_thr;
+                            let near_far = solid_w != 0.0 && z > 0.0 && 1.0 / z >= solid_thr;
+                            var dl = 0.0;
+                            if (front && t_f > 0.0) { dl = dl + abs(free_w) * b * t_f / max(1.0 - alpha, 1e-4); }
+                            if (near_far && t_s > 0.0) { dl = dl - abs(solid_w) * t_s / max(1.0 - alpha, 1e-4); }
+                            if (raw_alpha < MAX_ALPHA) { c = g * dl; }
+                            t = test_t;
+                        }
+                    }
+                    if (li == 0u) { atomicStore(&any_flag, 0u); }
+                    workgroupBarrier();
+                    if (c != 0.0) { atomicOr(&any_flag, 1u); }
+                    red[li] = c;
+                    workgroupBarrier();
+                    if (li == 0u) { any_plain = atomicLoad(&any_flag); }
+                    let any_c = workgroupUniformLoad(&any_plain);
+                    if (any_c != 0u) {
+                        var stride = 128u;
+                        loop {
+                            if (stride == 0u) { break; }
+                            if (li < stride) { red[li] = red[li] + red[li + stride]; }
+                            workgroupBarrier();
+                            stride = stride / 2u;
+                        }
+                        if (li == 0u) { dgrad_add(sh_index[k], red[0]); }
+                    }
+                    workgroupBarrier();
                 }
             }
             workgroupBarrier();

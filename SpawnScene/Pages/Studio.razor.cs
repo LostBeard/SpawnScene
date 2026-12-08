@@ -309,6 +309,7 @@ public partial class Studio : IAsyncDisposable
         // &blocks=CxR trains in C columns by R rows of blocks (Studio.Partition). Parsed in the dataset branch only,
         // the project path silently ran a single, unscored run (2026-10-05).
         if (query.TryGetValue("llffhold", out var lhq) && int.TryParse(lhq, out var lhv)) LlffHold = Math.Max(0, lhv);
+        if (query.TryGetValue("holdname", out var holdNameQ)) HoldName = holdNameQ ?? "";
         if (query.TryGetValue("blocks", out var blq))
         {
             var bp = blq.Split('x', 'X');

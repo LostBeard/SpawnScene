@@ -344,7 +344,7 @@ public partial class Studio
                 // it was taken from, so it flatters any reconstruction; the question a room has to
                 // answer is what it looks like from somewhere nobody stood. TJ found the scene
                 // rotated and tumbling this way while every number said it was fine.
-                await CaptureFreeViewsAsync(scene);
+                await CaptureFreeViewsAsync(scene, datasetName);
             }
 
             Console.WriteLine("[Dataset] DONE");
@@ -366,7 +366,7 @@ public partial class Studio
     /// what an unaligned world frame, a broken depth sort or a set of per-view shells all look
     /// like, and what a capture-pose screenshot cannot show.
     /// </summary>
-    private async Task CaptureFreeViewsAsync(GaussianScene scene)
+    private async Task CaptureFreeViewsAsync(GaussianScene scene, string datasetName = "")
     {
         if (_cameraController == null || scene.TrainingCameras.Count == 0) return;
 
@@ -398,6 +398,8 @@ public partial class Studio
         var viewIdx = Enumerable.Range(0, scene.TrainingViews.Count).ToList();
         // &splatstats=1 on the dataset path too (was project-only: the parity runs logged nothing, 2026-10-09).
         if (SplatStatsOption) await LogSplatStatsAsync(scene);
+        // A dataset with ground-truth depth (Hypersim): score every held-out view against the truth (Studio.GroundTruth).
+        if (datasetName.Length > 0) await ScoreAgainstGroundTruthAsync(datasetName, scene);
         // &dumpheld=1: the trainer's render of EVERY held-out view (held-<photo>-trainer.png), for rescoring every tool's
         // renders with one script (tools/rescore.py; parity 2026-10-08) - the picks below are only three of them.
         if (DumpHeldOption)

@@ -35,6 +35,11 @@ for (const dsRoot of [path.join(root, 'datasets'),
       const prefix = `/datasets/${name}/${m.imageDir}`;
       if (mounts.some(x => x.prefix === prefix)) continue;
       mounts.push({ prefix, dir });
+      // Ground-truth depth beside the images (tools/hypersim_to_dataset.py: manifest.groundTruthDepth.dir), same source.
+      if (m.groundTruthDepth && m.groundTruthDepth.dir) {
+        const gdir = path.join(path.dirname(dir), m.groundTruthDepth.dir);
+        if (fs.existsSync(gdir)) mounts.push({ prefix: `/datasets/${name}/${m.groundTruthDepth.dir}`, dir: gdir });
+      }
     } catch { /* not a mounted dataset */ }
   }
 }

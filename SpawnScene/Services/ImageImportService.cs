@@ -792,6 +792,13 @@ public class ImageImportService : IDisposable
     }
 
     /// <summary>A dataset described by a file rather than by a branch in this method.</summary>
+    /// <summary>Where a dataset keeps its ground-truth depth (<see cref="DatasetManifest.GroundTruthDepth"/>).</summary>
+    public sealed class GroundTruthDepthInfo
+    {
+        public string Dir { get; set; } = "depth";
+        public string Ext { get; set; } = ".f16";
+    }
+
     public sealed class DatasetManifest
     {
         public string Name { get; set; } = "";
@@ -824,6 +831,12 @@ public class ImageImportService : IDisposable
         /// <c>&lt;frame&gt;_&lt;view&gt;.jpg</c> (tools/equirect_to_views.py). Empty for ordinary photos: names alone never make a rig.
         /// </summary>
         public string Rig { get; set; } = "";
+
+        /// <summary>
+        /// Ground-truth depth per image (tools/hypersim_to_dataset.py): <c>&lt;Dir&gt;/&lt;image stem&gt;&lt;Ext&gt;</c>, float16 little-endian,
+        /// planar camera z in meters, Width x Height row-major, 0 = none. Null for real captures.
+        /// </summary>
+        public GroundTruthDepthInfo? GroundTruthDepth { get; set; }
 
         /// <summary>
         /// The project autotest picks the images into the real file input (as a user does: OnFileSelected - e.g. a 2:1 photo is turned

@@ -18,6 +18,12 @@ public partial class Studio
     /// </summary>
     public static int LlffHold { get; set; }
 
+    /// <summary>
+    /// <c>&amp;holdname=cam_03_</c>: hold out every image whose file name contains this (with ground-truth datasets: a whole camera
+    /// path, so the held-out views are AWAY from the training photos rather than between them). Overrides <see cref="LlffHold"/>.
+    /// </summary>
+    public static string HoldName { get; set; } = "";
+
     private async void OnNewProjectClicked()
     {
         Console.WriteLine("[Studio] New Project button clicked");
@@ -421,7 +427,8 @@ public partial class Studio
             // shifted every later held-out photo by one - bicycle's own-SfM run and its COLMAP-pose run then shared only
             // 2 of 25 test photos, and the comparison read as a 5 dB pose gap (2026-10-04). An unplaced test photo is
             // simply not scored.
-            bool supervise = !holdOut || (LlffHold > 0 ? i % LlffHold != 0 : posed % 4 != 3);
+            bool supervise = !holdOut || (HoldName.Length > 0 ? !System.IO.Path.GetFileName(name).Contains(HoldName, StringComparison.Ordinal)
+                : LlffHold > 0 ? i % LlffHold != 0 : posed % 4 != 3);
             if (!supervise) held++;
             posed++;
 

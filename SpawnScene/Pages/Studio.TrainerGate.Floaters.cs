@@ -119,6 +119,22 @@ public partial class Studio
                 return false;
             }
 
+            // Far cut (&freespacefar): past every surface's depth it changes nothing; below every surface it removes the push.
+            trainer.FreeSpaceFarDepth = 1e6f;
+            var farOff = await OpacityGradsAsync(0.15f);
+            trainer.FreeSpaceFarDepth = 1e-3f;
+            var farAll = await OpacityGradsAsync(0.15f);
+            trainer.FreeSpaceFarDepth = 0f;
+            Console.WriteLine($"[TrainerGate] free space far cut: beyond every surface faint {farOff[floater]:G4} opaque {farOff[opaqueFloater]:G4} " +
+                $"(uncut {g[floater]:G4} / {g[opaqueFloater]:G4}); nearer than every surface faint {farAll[floater]:G3} opaque {farAll[opaqueFloater]:G3}");
+            bool same(float a, float b) => MathF.Abs(a - b) <= 1e-4f * MathF.Max(MathF.Abs(a), MathF.Abs(b)) + 1e-12f;
+            if (!same(farOff[floater], g[floater]) || !same(farOff[opaqueFloater], g[opaqueFloater])
+                || MathF.Abs(farAll[floater]) > 0.02f * gMax || MathF.Abs(farAll[opaqueFloater]) > 0.02f * gMax)
+            {
+                Console.WriteLine("[TrainerGate] FAIL: free space far cut");
+                return false;
+            }
+
             // It trains: opacity alone, 100 steps.
             trainer.FreeSpaceMargin = 0.15f;
             trainer.FreeSpaceWeight = lambda;

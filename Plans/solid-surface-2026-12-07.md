@@ -124,3 +124,14 @@ Measuring next: hamamni untrained (generate=0) at its seat views, and Bigsur360S
   place every way** - cliffs, cypress trees, surf, rocks, no hair (_shots/bones1207/bigsur_trained_seat_all.png). The coverage
   conclusion stands on a fair comparison. Its defect: black blotches along the far horizon over the sea (seat-3..6; seat empty 3.7%).
   Candidate: free space (default) carving past DAv3's finite depth for distant sea / sky. Next: `&freespace=0` A/B by eye.
+
+**Bigsur360 horizon blotches (12-08):**
+- `&freespace=0` (bF0): blotches GONE by eye (_shots/bones1207/bigsur_freespace_ab.png), seat empty 3.7% -> 0.0%, final loss/cycle
+  0.043 -> 0.011 - with free space on the trainer cannot fit the horizon even in the TRAINING photos.
+- Far cut `&freespacefar=K` (new, opt-in; TrainerGate "free space far cut": beyond every surface the gradient is unchanged, nearer
+  than every surface it is 0): K=10 (cut at 9.15, rig radius 0.915) changed nothing (loss 0.048, seat empty 5.2%, blotches as
+  default). **Hypothesis falsified**: the horizon's map depth is NOT beyond 10 x rig radius; the carve is not "far field past the
+  cap". Not yet measured: the per-view DAv3 depth vs the rendered depth along the horizon (views may disagree there - free
+  space keeps only what every view puts behind its own depth). Needs a depth-map dump at a training view facing seat-4.
+- Product meaning now: "Floater cleanup" (free space) is a per-project setting; for this all-round outdoor capture Off is clearly
+  better, for TJ's indoor scenes On was asked for (10-13). Measure on more 360 captures before changing any default.

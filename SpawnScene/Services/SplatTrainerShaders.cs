@@ -1806,7 +1806,7 @@ fn inv_depth_l1(@builtin(workgroup_id) wid : vec3<u32>, @builtin(local_invocatio
     public const string FreeSpacePrep = @"
 struct FreeCfg {
     f : vec4<f32>,   // x = map scale (0 = no map), y = map width, z = map height, w = min radius (map px)
-    g : vec4<f32>,   // x = 1 - margin, y = weight per pixel, z = 1: cover mode (the weight is written negative)
+    g : vec4<f32>,   // x = 1 - margin, y = weight per pixel, z = 1: cover mode (the weight is written negative), w = far cut (world; 0 = none)
     h : vec4<f32>,   // x = 1 + solid margin, y = solid-surface weight per pixel, z/w = detail gate lo/hi (w <= z: no gate)
     e : vec4<f32>,   // x = depth-edge guard radius (map px; 0 = off), y = max/min depth ratio above which the solid push is off, z = 1: agreement map, w = 1: opacity only
     n : vec4<u32>,   // x = viewport width, y = viewport height, z = map offset (floats)
@@ -1866,7 +1866,11 @@ fn free_space_prep(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_
                 mm = max(mm, d);
             }
         }
-        if (m > 0.0) { thr = 1.0 / (cfg.g.x * m * cfg.f.x); far = 1.0 / (cfg.h.x * mm * cfg.f.x); }
+        // Far cut (&freespacefar): no free space where even the nearest map depth in the window lies past g.w - the far field,
+        // where monocular depth has no parallax to check it and a capped splat cannot sit (Bigsur360 2026-12-08: black blotches
+        // along the horizon, free space off removed them and cut the photometric loss 4x).
+        if (m > 0.0 && (cfg.g.w <= 0.0 || m * cfg.f.x <= cfg.g.w)) { thr = 1.0 / (cfg.g.x * m * cfg.f.x); }
+        if (m > 0.0) { far = 1.0 / (cfg.h.x * mm * cfg.f.x); }
     }
     free_px[p * 4u] = thr;
     free_px[p * 4u + 1u] = select(0.0, select(cfg.g.y, -cfg.g.y, cfg.g.z > 0.5), thr > 0.0);

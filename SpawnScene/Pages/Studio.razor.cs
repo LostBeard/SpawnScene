@@ -285,6 +285,9 @@ public partial class Studio : IAsyncDisposable
         if (query.TryGetValue("solidmargin", out var solidMQ) && float.TryParse(solidMQ, System.Globalization.NumberStyles.Float,
                 System.Globalization.CultureInfo.InvariantCulture, out var solidMV)) SolidSurfaceMargin = Math.Clamp(solidMV, 0f, 4f);
         // &freespacecover=1: the free-space push scaled by the opacity behind the splats in front (SplatTrainerGpu.FreeSpaceCover).
+        if (query.TryGetValue("freespacefar", out var fsfq) && float.TryParse(fsfq, System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var fsfv))
+            FreeSpaceFarOption = Math.Max(0f, fsfv);
         if (query.TryGetValue("freespacecover", out var fscq)) FreeSpaceCover = fscq is "1" or "true";
         if (query.TryGetValue("depthcarvemargin", out var dcmq) && float.TryParse(dcmq, System.Globalization.NumberStyles.Float,
                 System.Globalization.CultureInfo.InvariantCulture, out var dcmv)) DepthCarveMargin = Math.Clamp(dcmv, 0f, 0.9f);

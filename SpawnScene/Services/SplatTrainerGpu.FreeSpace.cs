@@ -69,6 +69,12 @@ public sealed partial class SplatTrainerGpu
     public float FreeSpaceMargin { get; set; } = 0.15f;
 
     /// <summary>
+    /// Far cut (world units; 0 = none): no free space at pixels whose photo depth (nearest in the window) lies beyond it.
+    /// Studio sets it to &amp;freespacefar=K x the camera-rig radius.
+    /// </summary>
+    public float FreeSpaceFarDepth { get; set; }
+
+    /// <summary>
     /// Cover mode: scale each pixel's term by the opacity BEHIND the splats in front of the photo's surface
     /// (B = 1 - T_final / T_f). Floaters in front of something solid get the whole push; splats with nothing behind them
     /// keep their opacity, so a wrong far depth (a blown-out window) cannot open a see-through hole.
@@ -112,7 +118,7 @@ public sealed partial class SplatTrainerGpu
         var f = new float[]
         {
             mapped ? _depthScale : 0f, mapped ? _depthMapW : 1f, mapped ? _depthMapH : 1f, Math.Max(0, FreeSpaceRadius),
-            1f - Math.Clamp(FreeSpaceMargin, 0f, 0.9f), FreeSpaceWeight / Math.Max(1, pixels), FreeSpaceCover ? 1f : 0f, 0f,
+            1f - Math.Clamp(FreeSpaceMargin, 0f, 0.9f), FreeSpaceWeight / Math.Max(1, pixels), FreeSpaceCover ? 1f : 0f, Math.Max(0f, FreeSpaceFarDepth),
             1f + Math.Clamp(SolidSurfaceMargin, 0f, 4f), (SolidSurfaceAgree && _depthAgree == null ? 0f : SolidSurfaceWeight) / Math.Max(1, pixels),
             SolidSurfaceDetail.Lo, SolidSurfaceDetail.Hi,
             Math.Clamp(SolidSurfaceEdge.Radius, 0, 16), Math.Max(1f, SolidSurfaceEdge.Ratio), SolidSurfaceAgree && _depthAgree != null ? 1f : 0f, SolidSurfaceOpacityOnly ? 1f : 0f,

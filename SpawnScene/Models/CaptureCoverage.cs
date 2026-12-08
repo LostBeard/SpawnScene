@@ -41,17 +41,47 @@ public static class CaptureCoverage
     }
 
     /// <summary>
-    /// The card's line: the directions no photo faces, relative to the first photo, or that every direction is covered.
-    /// Null when coverage says nothing useful (a capture of one object from one side has 1-3 sectors and that is its
-    /// intent only if all photos face roughly one way - then the gaps are not news).
+    /// A direction with fewer photos than this is thin. Measured 2026-12-08 (hamamni-baths, turning around at a photo's
+    /// seat): headings 1-2 photos face rendered as hair-like splinters and 0-1 as black voids, while 3 read as a wall and
+    /// 10 as a clean one - with one or two views nothing fixes a surface's depth, and no trainer prior tried (needle
+    /// regulariser, depth loss, view-support carve) made those headings read (Plans/solid-surface-2026-12-07.md).
+    /// </summary>
+    public const int ThinBelow = 3;
+
+    /// <summary>
+    /// The card's line: the directions few or no photos face (fewer than <see cref="ThinBelow"/>), relative to the first
+    /// photo, or that every direction is covered. Null when coverage says nothing useful (a capture of one object from one
+    /// side has 1-3 sectors and that is its intent only if all photos face roughly one way - then the gaps are not news).
     /// </summary>
     public static string? Describe(int[] counts)
     {
         if (counts.Length != 8 || counts.Sum() < 2) return null;
         var empty = Enumerable.Range(0, 8).Where(k => counts[k] == 0).ToList();
-        if (empty.Count == 0) return "Photos face every direction";
         // Everything within 90 degrees of one heading: a front-facing capture, not a 360 one - say nothing.
         if (empty.Count >= 5) return null;
-        return "No photos face " + string.Join(", ", empty.Select(k => Names[k])) + " of the first photo";
+        var thin = Enumerable.Range(0, 8).Where(k => counts[k] < ThinBelow).ToList();
+        if (thin.Count == 0) return "Photos face every direction";
+        if (thin.Count == 8) return "Few photos in every direction - take more all round";
+        return "Few or no photos face " + string.Join(", ", thin.Select(k => Names[k])) + " of the first photo - take some there";
     }
+
+    /// <summary>
+    /// The scene card's short line (it has room for about 35 characters beside the thumbnail); the card's compass
+    /// (<see cref="CompassCell"/>) shows WHICH directions. Null when <see cref="Describe"/> is.
+    /// </summary>
+    public static string? Short(int[] counts)
+    {
+        if (Describe(counts) is not { } full) return null;
+        int thin = counts.Count(c => c < ThinBelow);
+        return thin == 0 ? "Photos face every direction" : thin == 8 ? "Few photos in every direction" : $"Gaps in {thin} of 8 directions";
+    }
+
+    /// <summary>
+    /// Where sector k sits in a 3x3 compass seen from above, the first photo's heading at the top (column, row; the centre
+    /// cell is the capture position): ahead = top centre, then clockwise.
+    /// </summary>
+    public static (int Col, int Row) CompassCell(int sector) => sector switch
+    {
+        0 => (1, 0), 1 => (2, 0), 2 => (2, 1), 3 => (2, 2), 4 => (1, 2), 5 => (0, 2), 6 => (0, 1), _ => (0, 0),
+    };
 }

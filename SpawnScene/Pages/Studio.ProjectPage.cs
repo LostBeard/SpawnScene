@@ -451,13 +451,32 @@ public partial class Studio
                     X = lx, Y = 76, Text = text, FontSize = FontSize.Caption,
                     Color = missing.Length == 0 ? UITheme.Current.TextMuted : Color.FromArgb(255, 230, 180, 90),
                 });
-                // Which way no photo looks - the walls or sides the scene never saw (PLANS: capture feedback).
-                if (scene.FacingCounts is { Length: 8 } facing && CaptureCoverage.Describe(facing) is { } gaps)
+                // Which ways few or no photos look - the walls or sides the scene never saw, which render as voids and splinters
+                // (CaptureCoverage.ThinBelow, measured 2026-12-08). A 3x3 compass from above, the first photo's heading at the
+                // top: green = 3+ photos, amber = 1-2, red = none; the centre is where the photos were taken.
+                if (scene.FacingCounts is { Length: 8 } facing && CaptureCoverage.Short(facing) is { } gaps)
+                {
+                    const float cell = 6, step = 7;
+                    card.AddChild(new UIPanel
+                    {
+                        X = lx + step, Y = 94 + step, Width = cell, Height = cell, BackgroundColor = Color.FromArgb(255, 90, 90, 100),
+                    });
+                    for (int k = 0; k < 8; k++)
+                    {
+                        var (col, row) = CaptureCoverage.CompassCell(k);
+                        card.AddChild(new UIPanel
+                        {
+                            X = lx + col * step, Y = 94 + row * step, Width = cell, Height = cell,
+                            BackgroundColor = facing[k] == 0 ? Color.FromArgb(255, 220, 80, 70)
+                                : facing[k] < CaptureCoverage.ThinBelow ? Color.FromArgb(255, 230, 180, 90) : Color.FromArgb(255, 110, 190, 120),
+                        });
+                    }
                     card.AddChild(new UILabel
                     {
-                        X = lx, Y = 94, Text = gaps, FontSize = FontSize.Caption,
+                        X = lx + 3 * step + 6, Y = 94, Text = gaps, FontSize = FontSize.Caption,
                         Color = gaps.StartsWith("Photos face every") ? UITheme.Current.TextMuted : Color.FromArgb(255, 230, 180, 90),
                     });
+                }
             }
             var sceneRef = scene;
             card.AddChild(new UIButton

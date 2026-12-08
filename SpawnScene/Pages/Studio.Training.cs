@@ -163,6 +163,9 @@ public partial class Studio
     /// .KeepDepthTargets, set with it); views SfM turned a quarter go without (their map is the other way round). 0 = off.
     /// </summary>
     public static float DepthLossOption { get; set; }
+    /// <summary><c>&amp;depthlossend=F</c>: the depth loss weight at the end of training as a fraction of its start (0.01, the
+    /// reference's decay; 1 = constant - 2026-12-08: what paints hamamni's few-view headings is seen by 1-3 photos, nothing else fixes its depth).</summary>
+    public static float DepthLossEndFraction { get; set; } = 0.01f;
 
     /// <summary>
     /// <c>&amp;depthcarve=1</c>: the floater census (SplatTrainerGpu.Floaters) measures each view against the photo's own
@@ -203,6 +206,8 @@ public partial class Studio
     /// cone's room: let it shape the geometry early and the photos refine it late.
     /// </summary>
     public static float SolidSurfaceEnd { get; set; } = 1f;
+    /// <summary><c>&amp;anisoreg=W,R</c>: SplatTrainerGpu.NeedleRegWeight / NeedleRegRatio - no needles past largest/middle R.</summary>
+    public static (float Weight, float Ratio) NeedleRegOption { get; set; } = (0f, 4f);
     /// <summary><c>&amp;solidgeom=0</c>: SplatTrainerGpu.SolidSurfaceOpacityOnly - the solid term moves no geometry.</summary>
     public static bool SolidSurfaceOpacityOnlyOption { get; set; }
     /// <summary><c>&amp;solidagree=1</c>: SplatTrainerGpu.SolidSurfaceAgree - push only where the views corroborate the map.</summary>
@@ -817,6 +822,9 @@ public partial class Studio
                 $"{views.Count - supervised.Count} held out");
             var depthTargets = DepthLossOption > 0f || FreeSpaceOption > 0f || SolidSurfaceOption > 0f ? _multiViewService.LastDepthTargets : null;
             _trainer.SolidSurfaceMargin = SolidSurfaceMargin;
+            _trainer.NeedleRegWeight = NeedleRegOption.Weight;
+            _trainer.NeedleRegRatio = NeedleRegOption.Ratio;
+            if (NeedleRegOption.Weight > 0f) Console.WriteLine($"[Train] needle regulariser: weight {NeedleRegOption.Weight:G3}, largest / middle axis above {NeedleRegOption.Ratio:G3}");
             if (SplatTrainerGpu.DualOpacity)
                 Console.WriteLine($"[Train] two opacities: {(_trainer.DualOpacityActive ? "on" : "REQUESTED BUT NOT BUILT")} - the depth terms reach only the geometric " +
                     $"opacity, alpha' starts at {SplatTrainerGpu.AppearanceOpacityInit:G3}");
@@ -852,7 +860,7 @@ public partial class Studio
                 Console.WriteLine(depthTargets == null
                     ? "[Train] depth supervision: the generate kept no depth maps - off"
                     : $"[Train] depth supervision: {supervised.Count(i => views[i].QuarterTurns == 0 && depthTargets.Views.ContainsKey(views[i].ImageIndex))} " +
-                      $"of {supervised.Count} supervised views have a depth map; weight {DepthLossOption:G3} -> {DepthLossOption * 0.01f:G3}");
+                      $"of {supervised.Count} supervised views have a depth map; weight {DepthLossOption:G3} -> {DepthLossOption * DepthLossEndFraction:G3}");
             // The Mip 3D-filter floor is measured against the photos the scene is fitted to, at the training size.
             _trainer.SetMipCameras(supervised.Select(i => views[i].Camera.ScaledTo(w, h)).ToList());
             // Camera refinement: per-view Adam state, and the step sizes in this capture's units.
@@ -1021,7 +1029,7 @@ public partial class Studio
                     {
                         _trainer.SetDepthTarget(depthTargets.Maps, dt.Offset, dt.Width, dt.Height, dt.Scale, depthTargets.Agree);
                         _trainer.DepthLossWeight = DepthLossOption > 0f
-                            ? TrainingSchedule.ExponentialLr(DepthLossOption, DepthLossOption * 0.01f, it, iterations) : 0f;
+                            ? TrainingSchedule.ExponentialLr(DepthLossOption, DepthLossOption * DepthLossEndFraction, it, iterations) : 0f;
                         _trainer.FreeSpaceWeight = FreeSpaceOption;
                         _trainer.SolidSurfaceWeight = SolidSurfaceOption > 0f && SolidSurfaceEnd < 1f
                             ? TrainingSchedule.ExponentialLr(SolidSurfaceOption, SolidSurfaceOption * Math.Max(SolidSurfaceEnd, 1e-4f), it, iterations)

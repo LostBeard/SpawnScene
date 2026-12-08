@@ -3018,7 +3018,8 @@ fn freeze_outside(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_w
 struct GeomCfg {
     lr    : vec4<f32>,   // x = position, y = log-scale, z = rotation, w = Adam step number
     limit : vec4<f32>,   // x = splat count, y = max scale, z = min scale, w = 1: dense Adam (step untouched splats)
-    reg   : vec4<f32>,   // x = MCMC scale regulariser / (3 x splat count): d/d(log s) of reg * mean(s) is that times s
+    reg   : vec4<f32>,   // x = MCMC scale regulariser / (3 x splat count): d/d(log s) of reg * mean(s) is that times s;
+                         // y = needle regulariser weight / splat count, z = its largest/middle ratio threshold (&anisoreg)
 };
 @group(0) @binding(6) var<uniform> g : GeomCfg;
 // 10 per splat: dL/d(pos xyz, scale xyz, quat xyzw), written before the step.
@@ -3278,11 +3279,26 @@ fn adam_geometry(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_wo
     // Scale in log space. d/d(log s) = s * d/ds. A clamped scale contributed nothing to the
     // forward, so it gets no gradient either - see SplatGeometryGradients.
     let gs = vec3<f32>(gsx, gsy, gsz);
+    // Needle regulariser (&anisoreg=W,R; 2026-12-08, hamamni-baths 'splinter streaks': 48-53% of visible splats had largest /
+    // middle axis > 4 vs Kitchen's 32-36%). Loss W x mean over splats of max(0, largest / middle - R): above R it pushes the
+    // largest axis's log scale down and the middle one's up, by W/N x ratio (the photos see a needle side-on as a streak).
+    var gani = array<f32, 3>(0.0, 0.0, 0.0);
+    if (g.reg.y > 0.0) {
+        let s0 = sc3[0]; let s1 = sc3[1]; let s2 = sc3[2];
+        let hi = select(select(2u, 1u, s1 >= s2), 0u, s0 >= s1 && s0 >= s2);
+        let lo = select(select(2u, 1u, s1 <= s2), 0u, s0 < s1 && s0 <= s2);
+        let md = 3u - hi - lo;
+        let ratio = sc3[hi] / max(sc3[md], 1e-12);
+        if (hi != lo && ratio > g.reg.z) {
+            gani[hi] = g.reg.y * ratio;
+            gani[md] = -g.reg.y * ratio;
+        }
+    }
     for (var c = 0u; c < 3u; c = c + 1u) {
         let live = select(0.0, 1.0, s_raw[c] > 1e-9);
         var m = adam_m[ab + ADAM_SCALE + c];
         var v = adam_v[ab + ADAM_SCALE + c];
-        let updated = adam(log_scale[i * 3u + c], (gs[c] * live + g.reg.x) * sc3[c], g.lr.y, step, &m, &v);
+        let updated = adam(log_scale[i * 3u + c], (gs[c] * live + g.reg.x) * sc3[c] + gani[c], g.lr.y, step, &m, &v);
         adam_m[ab + ADAM_SCALE + c] = m;
         adam_v[ab + ADAM_SCALE + c] = v;
         let lo = min(log(max(g.limit.z, scale_floor[i])), log(g.limit.y));

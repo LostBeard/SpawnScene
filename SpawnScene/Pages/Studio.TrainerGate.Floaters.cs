@@ -369,6 +369,60 @@ public partial class Studio
         return true;
     }
 
+    /// <summary>
+    /// NEEDLE REGULARISER (SplatTrainerGpu.NeedleRegWeight / NeedleRegRatio, &amp;anisoreg): one splat with axes 0.3 / 0.02 /
+    /// 0.02 (largest / middle 15) in front of the camera, the colour target = its own render (the photometric terms at their
+    /// minimum), only the log scales learning. With the regulariser (ratio 4) 60 steps must bring largest / middle well down;
+    /// without it (the red check) the ratio must stay within a few percent.
+    /// </summary>
+    async Task<bool> NeedleRegGateAsync(CameraParams cam)
+    {
+        var accel = _gpuService.WebGPUAccelerator;
+        var right = cam.Right; var up = Vector3.Normalize(cam.Up); var fwd = Vector3.Normalize(cam.Forward);
+        var p = cam.Position + fwd * 4f;
+        // Splat-local x along the camera's right (identity quaternion = world axes; put the long axis on the world axis
+        // most aligned with right, the short ones elsewhere).
+        var ar = Vector3.Abs(right);
+        var sc = ar.X >= ar.Y && ar.X >= ar.Z ? new Vector3(0.3f, 0.02f, 0.02f) : ar.Y >= ar.Z ? new Vector3(0.02f, 0.3f, 0.02f) : new Vector3(0.02f, 0.02f, 0.3f);
+        var row = new[] { p.X, p.Y, p.Z, 0.5f, 0.5f, 0.5f, sc.X, sc.Y, sc.Z, 0.9f, 0f, 0f, 0f, 1f };
+        const int n = 1;
+        int F = SplatFormat.Floats;
+        async Task<float> RatioAfterAsync(float weight)
+        {
+            using var trainer = new SplatTrainerGpu(_gpuService);
+            trainer.Initialize();
+            await trainer.ResizeAsync(cam.Width, cam.Height, n, keysPerSplat: 64);
+            using var buf = accel.Allocate1D<float>(row.Length);
+            buf.CopyFromCPU(row);
+            await accel.SynchronizeAsync();
+            trainer.InitOptimizerState(buf, n);
+            trainer.FixedBackground = Vector3.Zero;
+            trainer.DssimWeight = 0f;
+            var frozen = new SplatTrainerGpu.GeometryStep(0f, 0f, 0f, 1e-9f, 1e9f);
+            await trainer.TrainStepAsync(buf, n, cam, 0.5f, 20f, 0f, 0f, frozen, readLoss: true);
+            trainer.SetTarget(await trainer.RenderForwardAsync(buf, n, cam, 0.5f, 20f, readback: true));
+            trainer.NeedleRegWeight = weight;
+            trainer.NeedleRegRatio = 4f;
+            var scalesOnly = new SplatTrainerGpu.GeometryStep(0f, 0.01f, 0f, 1e-9f, 1e9f);
+            for (int k = 0; k < 60; k++)
+                await trainer.TrainStepAsync(buf, n, cam, 0.5f, 20f, 0f, 0f, scalesOnly, readLoss: k == 59);
+            var r = await buf.CopyToHostAsync<float>(0, F);
+            float a = r[6], b = r[7], c = r[8];
+            float hi = MathF.Max(a, MathF.Max(b, c)), lo = MathF.Min(a, MathF.Min(b, c)), mid = a + b + c - hi - lo;
+            return hi / mid;
+        }
+        float off = await RatioAfterAsync(0f);
+        float on = await RatioAfterAsync(1f);
+        Console.WriteLine($"[TrainerGate] needle regulariser: largest / middle after 60 scale steps from 15.0 - off {off:F2}, on (ratio 4) {on:F2}");
+        if (!(MathF.Abs(off - 15f) < 0.75f) || !(on < 10f))
+        {
+            Console.WriteLine("[TrainerGate] FAIL: needle regulariser");
+            return false;
+        }
+        Console.WriteLine("[TrainerGate] needle regulariser PASS");
+        return true;
+    }
+
     async Task<bool> SolidSurfaceGateAsync(CameraParams cam)
     {
         var accel = _gpuService.WebGPUAccelerator;

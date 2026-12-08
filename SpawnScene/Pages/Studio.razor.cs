@@ -207,6 +207,9 @@ public partial class Studio : IAsyncDisposable
         if (query.TryGetValue("edgesnap", out var uEs)) DepthToGaussianKernel.EdgeSnapEnabled = uEs is "1" or "true";
         if (query.TryGetValue("inpaint", out var uIp)) DepthToGaussianKernel.InpaintHiddenLayer = uIp is "1" or "true";
         if (query.TryGetValue("inpaintmodel", out var uIm) && uIm is "lama" or "migan") HiddenLayerInpaint.Model = uIm;
+        if (query.TryGetValue("depthlossend", out var depthLossEndQ) && float.TryParse(depthLossEndQ, System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var depthLossEndV))
+            DepthLossEndFraction = Math.Clamp(depthLossEndV, 1e-4f, 1f);
         if (query.TryGetValue("depthloss", out var depthLossQ) && float.TryParse(depthLossQ, System.Globalization.NumberStyles.Float,
                 System.Globalization.CultureInfo.InvariantCulture, out var depthLossV) && depthLossV > 0f)
         {
@@ -248,6 +251,13 @@ public partial class Studio : IAsyncDisposable
         if (query.TryGetValue("dualopacity", out var dualQ)) SplatTrainerGpu.DualOpacity = dualQ is "1" or "true";
         if (query.TryGetValue("appinit", out var appQ) && float.TryParse(appQ, System.Globalization.NumberStyles.Float,
                 System.Globalization.CultureInfo.InvariantCulture, out var appV)) SplatTrainerGpu.AppearanceOpacityInit = Math.Clamp(appV, 0.01f, 0.999f);
+        if (query.TryGetValue("anisoreg", out var anisoQ))
+        {
+            var ap = anisoQ.Split(',');
+            if (float.TryParse(ap[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var aw))
+                NeedleRegOption = (Math.Max(0f, aw), ap.Length > 1 && float.TryParse(ap[1], System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out var ar) ? Math.Max(1f, ar) : 4f);
+        }
         if (query.TryGetValue("solidgeom", out var solidGQ)) SolidSurfaceOpacityOnlyOption = solidGQ is "0" or "false";
         if (query.TryGetValue("solidagree", out var solidAQ) && solidAQ is "1" or "true")
         {

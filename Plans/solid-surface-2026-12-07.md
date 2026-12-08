@@ -64,3 +64,24 @@ path keep the fog (alpha' falls where the photos want transparency)?
 
 Not reproduced: the harness run kept every thumbnail through all 31 joint depth passes (screenshots _shots/bones1207/gen-joint*.png).
 "Box drawn, no picture" is what a tile with no TextureView draws (UIImage placeholder). Asked TJ for window size / scrolling.
+
+## 2026-12-08: scene captures, the "splinter" hair (hamamni-baths, Bones)
+
+Judged at hamamni's seat views (turning around at photo 1's position), by eye first.
+
+- `&splatstats=1` shape lines (f90fc40): hamamni 48-53% of visible splats are needles (largest / middle > 4), Kitchen360 32-36%.
+- **Mip 3D filter** (`&mipfilter=0.2`, existing): seat views identical by eye, needles unchanged, Kitchen 31.61 (31.56). No help.
+- **Needle regulariser** (`&anisoreg=W,R`, new, TrainerGate "needle regulariser": 15:1 -> 5.5 in 60 steps, off stays 15.0):
+  needles 48% -> 0.1-0.5%; Kitchen held out 31.56 / 0.9275 at W=1 (default 31.56 / 0.9281), 31.40 at W=10. By eye the long
+  crossing streaks go, **the hair texture at seat-1 / seat-2 stays** at both weights. Opt-in, not a default.
+- **What paints the hair** (`&pick=` now logs each splat's screen aspect, 3D shape and the angles of its axes from the ray;
+  5x5 grid at seat-1 and seat-2, default trainer): 34% of the blending weight is screen-thin (aspect > 4), and those are 3D
+  needles (35% / 26%), not discs seen edge-on (0%). Every picked splat is in frame of only 1-5 of the 55 photos (median 3).
+- **Photos per seat heading** ([Wander] pan lines): 0 deg 10, 45 deg **1**, 90 deg **2**, 135 deg **1**, 180 deg **0**, 225 deg **0**,
+  270 deg 3, 315 deg 10. The hair is at the 1-2-photo headings, the black voids at the 0-1-photo ones; the 10-photo headings
+  read as walls. **The hair is under-observed geometry, not a splat-shape defect**: with one or two views nothing fixes a
+  splat's depth, and turning the needles round (the regulariser) leaves them at the wrong depths.
+
+Next measured: a depth prior where the photos cannot fix depth - `&depthloss=1` (DAv3 depth, decays 100x by the end, parked
+"neutral" in October on held-out photos that sit beside training photos) and constant (`&depthlossend=1`, new). Product side:
+the per-heading photo count already exists - surfacing "nothing photographed this way" turns a void into capture guidance.

@@ -361,6 +361,9 @@ public partial class Studio
             // -- Two opacities: D = the depth terms' share; the photos keep what is seen while the prior moves the geometric one --
             if (!await DualOpacityGateAsync(cam)) return;
 
+            // -- Needle regulariser: a needle with nothing else pulling on it shortens toward the allowed ratio; off, it stays --
+            if (!await NeedleRegGateAsync(cam)) return;
+
             // -- Multi-view error count (FastGS densify): the map, the counts vs the CPU tile model, the gate, red checks --
             if (!await ErrorCountGateAsync(packedDc, n, cam, depthNear, depthFar)) return;
 

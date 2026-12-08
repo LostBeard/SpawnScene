@@ -207,6 +207,7 @@ public partial class Studio
         if (aabb == null) return;
         var (near, far) = SplatBounds.DepthRangeFor(aabb.Value, view);
         var I = System.Globalization.CultureInfo.InvariantCulture;
+        var pickTally = new List<(float W, float Aspect, string Shape)>();
         foreach (var (x, y) in pts)
         {
             var hits = await _trainer.PickPixelAsync(packed, n, view, near, far, x, y);
@@ -231,13 +232,62 @@ public partial class Studio
                     float inside = MathF.Min(MathF.Min(px, c.Width - px) / (0.5f * c.Width), MathF.Min(py, c.Height - py) / (0.5f * c.Height));
                     bestInside = MathF.Max(bestInside, inside);
                 }
+                var (aspect, shortDeg, longDeg, shape) = ScreenFootprint(view, pos, row);
                 Console.WriteLine(string.Format(I,
                     "[Pick]   #{0} w {1:F3} a {2:F3} depth {3:F3} | opacity {4:F3} scale {5:G3},{6:G3},{7:G3} pos ({8:F3},{9:F3},{10:F3}) " +
-                    "nearest cam {11:F3} in frame of {12} photos, best {13:P0} inside the edge | census total {14:F2} px front {15:P0}",
+                    "nearest cam {11:F3} in frame of {12} photos, best {13:P0} inside the edge | census total {14:F2} px front {15:P0} " +
+                    "| {16} screen aspect {17:F1}, shortest axis {18:F0} deg / longest {19:F0} deg from the ray",
                     h.Index, h.Weight, h.Alpha, h.Depth, row[9], row[6], row[7], row[8], pos.X, pos.Y, pos.Z,
-                    nearest, inFrame, bestInside, total, total > 0 ? front / total : float.NaN));
+                    nearest, inFrame, bestInside, total, total > 0 ? front / total : float.NaN, shape, aspect, shortDeg, longDeg));
+                pickTally.Add((h.Weight, aspect, shape));
             }
         }
+        // What paints these pixels, by blending weight: screen-thin (aspect > 4: a hair on screen) split by 3D shape.
+        float wAll = pickTally.Sum(t => t.W);
+        if (wAll > 0)
+        {
+            string Part(Func<(float W, float Aspect, string Shape), bool> f) => (pickTally.Where(f).Sum(t => t.W) / wAll).ToString("P0", I);
+            Console.WriteLine($"[Pick] {tag} SUMMARY ({pts.Count} px, {pickTally.Count} splats, weight {wAll:F2}): screen-thin (aspect > 4) " +
+                $"{Part(t => t.Aspect > 4)} = needle {Part(t => t.Aspect > 4 && t.Shape == "needle")} + disc edge-on " +
+                $"{Part(t => t.Aspect > 4 && t.Shape == "disc")} + other {Part(t => t.Aspect > 4 && t.Shape == "other")}; " +
+                $"aspect 2-4 {Part(t => t.Aspect > 2 && t.Aspect <= 4)}");
+        }
+    }
+
+    /// <summary>
+    /// A splat's footprint in a view: the 2D covariance's axis ratio (sqrt of the eigenvalue ratio, the EWA projection the renderer
+    /// uses), the angles of its shortest and longest 3D axes from the view ray, and its 3D shape (needle = largest/middle > 4,
+    /// disc = middle/smallest > 4 and largest/middle &lt; 2, else other).
+    /// </summary>
+    static (float Aspect, float ShortDeg, float LongDeg, string Shape) ScreenFootprint(CameraParams view, Vector3 pos, float[] row)
+    {
+        var q = Quaternion.Normalize(new Quaternion(row[SplatFormat.OffQuat], row[SplatFormat.OffQuat + 1],
+            row[SplatFormat.OffQuat + 2], row[SplatFormat.OffQuat + 3]));
+        var ax = new[] { Vector3.Transform(Vector3.UnitX, q), Vector3.Transform(Vector3.UnitY, q), Vector3.Transform(Vector3.UnitZ, q) };
+        var sc = new[] { row[6], row[7], row[8] };
+        var f = Vector3.Normalize(view.Forward); var u = Vector3.Normalize(view.Up); var r = Vector3.Cross(f, u);
+        var rel = pos - view.Position;
+        float z = MathF.Max(1e-6f, Vector3.Dot(rel, f)), x = Vector3.Dot(rel, r), y = Vector3.Dot(rel, u);
+        // J W: each 3D axis k (scaled) projects to a 2D vector; Sigma2 = sum_k v_k v_k^T.
+        double a = 0, b = 0, c = 0;
+        for (int k = 0; k < 3; k++)
+        {
+            var d = ax[k] * sc[k];
+            float dr = Vector3.Dot(d, r), du = Vector3.Dot(d, u), df = Vector3.Dot(d, f);
+            double vx = view.FocalX * (dr / z - x * df / (z * z)), vy = view.FocalY * (du / z - y * df / (z * z));
+            a += vx * vx; b += vx * vy; c += vy * vy;
+        }
+        double tr = a + c, det = a * c - b * b, disc = Math.Sqrt(Math.Max(0, tr * tr / 4 - det));
+        double l1 = tr / 2 + disc, l2 = Math.Max(1e-18, tr / 2 - disc);
+        float aspect = (float)Math.Sqrt(l1 / l2);
+        int lo = 0, hi = 0;
+        for (int k = 1; k < 3; k++) { if (sc[k] < sc[lo]) lo = k; if (sc[k] > sc[hi]) hi = k; }
+        int mid = lo == hi ? (lo + 1) % 3 : 3 - lo - hi;
+        var ray = Vector3.Normalize(rel);
+        float Deg(Vector3 v) => MathF.Acos(MathF.Min(1f, MathF.Abs(Vector3.Dot(Vector3.Normalize(v), ray)))) * 180f / MathF.PI;
+        string shape = sc[hi] / MathF.Max(1e-12f, sc[mid]) > 4f ? "needle"
+            : sc[mid] / MathF.Max(1e-12f, sc[lo]) > 4f && sc[hi] / MathF.Max(1e-12f, sc[mid]) < 2f ? "disc" : "other";
+        return (aspect, Deg(ax[lo]), Deg(ax[hi]), shape);
     }
 
     static double Comp(Vector3 v, int i) => i == 0 ? v.X : i == 1 ? v.Y : v.Z;

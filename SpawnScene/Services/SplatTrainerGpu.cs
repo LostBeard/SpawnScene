@@ -1739,6 +1739,14 @@ public sealed partial class SplatTrainerGpu : IDisposable
     public float McmcScaleReg { get; set; }
 
     /// <summary>
+    /// Needle regulariser (&amp;anisoreg=W,R): W x mean over splats of max(0, largest / middle axis - R). 0 = off. hamamni-baths
+    /// 2026-12-08: 48-53% of visible splats were needles (largest / middle > 4), the splinter streaks seen near the camera.
+    /// </summary>
+    public float NeedleRegWeight { get; set; }
+    /// <summary>The largest / middle axis ratio the needle regulariser allows.</summary>
+    public float NeedleRegRatio { get; set; } = 4f;
+
+    /// <summary>
     /// MCMC position noise (gsplat noise_lr, 5e5; 0 = off): after every step each centre moves by its covariance times a
     /// normal deviate times position lr x this, gated to the nearly transparent (SplatTrainerShaders.McmcNoise).
     /// </summary>
@@ -2508,7 +2516,8 @@ public sealed partial class SplatTrainerGpu : IDisposable
             WriteVec4x2(_geomCfgBuf!,
                 geo.PositionLr, geo.LogScaleLr, geo.RotationLr, _adamStepCount,
                 splatCount, geo.MaxScale, geo.MinScale, DenseGeometryAdam ? 1f : 0f);
-            WriteVec4(_geomCfgBuf!, McmcScaleReg / (3f * Math.Max(1, splatCount)), 0f, 0f, 0f, offset: 32);
+            WriteVec4(_geomCfgBuf!, McmcScaleReg / (3f * Math.Max(1, splatCount)), NeedleRegWeight / Math.Max(1, splatCount),
+                Math.Max(1f, NeedleRegRatio), 0f, offset: 32);
             var geometryEntries = new List<GPUBindGroupEntry>
             {
                 Buf(0, _uniformBuf!), Buf(1, splatGpu), Buf(2, _gradFixed!.GetGPUBuffer()!),

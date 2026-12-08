@@ -27,3 +27,17 @@ importing that many photos would hit it. Not yet bisected (next BA stage after r
   because free space (default) removes opacity only IN FRONT of 0.85 x the DAv3 depth; textureless walls leave depth free behind.
   hy3F0 (free space off) tests that. Readout note: (1 - T) / sum(T a / z) is the weight's harmonic mean - biased NEAR - so the
   real spread behind is at least this large.
+
+**Free-space variants on the ground truth (HypersimLivingKitchen3, held out = cam_03 path, 31 views; supervised every 10th):**
+
+| variant | PSNR / SSIM | within 10% | in front | behind | ratio p10 / p50 / p90 | supervised within 10% |
+|---|---|---|---|---|---|---|
+| default (free space 0.3, cover) | 23.47 / 0.811 | 35.2% | 0.4% | 64.3% | 1.009 / 1.201 / 2.332 | 26.2% |
+| &freespaceagree=1 (15%) | 25.03 / 0.836 | 87.1% | 4.1% | 8.8% | 0.951 / 1.003 / 1.088 | 80.9% |
+| agree 5% | **25.11** / 0.836 | 91.1% | 4.4% | 4.6% | 0.947 / 1.001 / 1.052 | 85.6% |
+| free space off | 25.05 / 0.836 | **91.7%** | 5.0% | **3.3%** | 0.941 / 0.999 / 1.041 | 87.2% |
+
+The default free space costs 1.6 dB held out and puts 64% of the held-out weight behind the real surfaces: where the DAv3 map says
+"farther" by more than 15%, it carves the TRUE surface and the trainer rebuilds it behind. Restricting it to corroborated depth
+recovers nearly all of it; off is equal. The default's only gain is the lowest "in front" (0.4% vs 4-5%). One scene: Library2 and
+LivingRoom next before any default change.
